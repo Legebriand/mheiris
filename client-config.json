@@ -1,0 +1,8 @@
+{
+  "gameProcess": "PetitPlanet",
+  "serverHost": "127.0.0.1",
+  "relayPort": 9443,
+  "plain": true,
+  "locale": "en",
+  "token": ""
+}

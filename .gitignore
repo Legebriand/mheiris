@@ -1,0 +1,16 @@
+# Generated on first run
+*.log
+logs/
+client-config.local.json
+
+# Everything the tool learns about your account
+server/state-cache.json
+server/keys-key1.bin
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Note: runtime/node.exe IS tracked so a fresh clone works by double-click
+# with nothing installed. It is ~96 MB, inside GitHub's 100 MB file limit.

@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mheiris - Start Here</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #2b2a26;
+    --ink-soft: #6b675d;
+    --paper: #fbf8f2;
+    --card: #ffffff;
+    --line: #e6ddcb;
+    --accent: #2f7d63;
+    --accent-soft: #e8f3ee;
+    --warn: #a8631b;
+    --warn-soft: #fdf1e0;
+    --danger: #a2382e;
+    --danger-soft: #fbeae7;
+    --code: #f4efe4;
+    --shadow: 0 1px 2px rgba(43,42,38,.06), 0 8px 24px rgba(43,42,38,.06);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 520px at 12% -8%, #eef6f1 0%, transparent 60%),
+      radial-gradient(1000px 460px at 100% 0%, #fdf3e6 0%, transparent 55%),
+      var(--paper);
+    color: var(--ink);
+    font: 16px/1.62 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 34px 20px 90px; }
+
+  /* ---- header ---- */
+  header.hero {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 30px 32px;
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+  }
+  header.hero::after {
+    content: "";
+    position: absolute; inset: 0 auto 0 0; width: 5px;
+    background: linear-gradient(180deg, var(--accent), #7bbfa4);
+  }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent); font-weight: 700;
+  }
+  .kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  h1 { margin: 10px 0 6px; font-size: 34px; line-height: 1.15; letter-spacing: -.02em; }
+  h1 .sub { display: block; font-size: 16px; font-weight: 500; color: var(--ink-soft); margin-top: 8px; letter-spacing: 0; }
+  .lede { margin: 14px 0 0; color: var(--ink-soft); max-width: 70ch; }
+  .pillrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .pill {
+    font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px;
+    background: var(--accent-soft); color: #1f5b47; border: 1px solid #cfe6da;
+  }
+  .pill.neutral { background: #f4efe4; color: var(--ink-soft); border-color: var(--line); }
+
+  /* ---- start button ---- */
+  .startbox { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 22px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: var(--accent); color: #fff; text-decoration: none;
+    font-weight: 700; font-size: 16px; padding: 14px 22px; border-radius: 12px;
+    border: 1px solid #256b54; box-shadow: 0 4px 14px rgba(47,125,99,.28);
+    transition: transform .12s ease, box-shadow .12s ease;
+  }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 7px 20px rgba(47,125,99,.34); }
+  .btn small { font-weight: 500; opacity: .9; font-size: 13px; }
+  .startbox p { margin: 0; color: var(--ink-soft); font-size: 14px; max-width: 46ch; }
+
+  /* ---- sections ---- */
+  section {
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+    padding: 26px 30px; margin-top: 22px; box-shadow: var(--shadow);
+    scroll-margin-top: 70px;
+  }
+  h2 {
+    font-size: 22px; margin: 0 0 4px; letter-spacing: -.01em;
+    display: flex; align-items: center; gap: 12px;
+  }
+  h2 .num {
+    flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 14px; font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid #cfe6da;
+  }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  h4 { font-size: 15px; margin: 18px 0 6px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: .06em; }
+  p { margin: 10px 0; }
+  ul, ol { margin: 10px 0; padding-left: 22px; }
+  li { margin: 6px 0; }
+  code, kbd {
+    font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    font-size: .92em; background: var(--code); border: 1px solid #e7ddc9;
+    border-radius: 6px; padding: 1px 6px; white-space: nowrap;
+  }
+  kbd { font-weight: 600; box-shadow: 0 1px 0 #d8ccb4; }
+  pre {
+    background: #fbf7ee; border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.6;
+    font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    color: #3a382f; white-space: pre; tab-size: 2;
+  }
+  pre code { background: none; border: 0; padding: 0; white-space: pre; font-size: inherit; }
+
+  /* ---- table of contents ---- */
+  .toc { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px; margin-top: 16px; }
+  .toc a {
+    display: flex; gap: 10px; align-items: baseline;
+    text-decoration: none; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px;
+    background: #fffdf8; font-size: 14.5px; font-weight: 600;
+    transition: border-color .12s, background .12s;
+  }
+  .toc a:hover { border-color: #bfdccd; background: var(--accent-soft); }
+  .toc a span { color: var(--accent); font-weight: 800; font-size: 12.5px; }
+
+  /* ---- callouts ---- */
+  .note, .warn, .danger, .tip {
+    border-radius: 12px; padding: 13px 16px 13px 46px; margin: 14px 0;
+    position: relative; font-size: 14.7px; border: 1px solid;
+  }
+  .note { background: #eef4fa; border-color: #cfe0f0; }
+  .note::before { content: "i"; }
+  .tip { background: var(--accent-soft); border-color: #cfe6da; }
+  .tip::before { content: "\2713"; }
+  .warn { background: var(--warn-soft); border-color: #f0dcbd; }
+  .warn::before { content: "!"; }
+  .danger { background: var(--danger-soft); border-color: #f0cdc7; }
+  .danger::before { content: "\2715"; }
+  .note::before, .tip::before, .warn::before, .danger::before {
+    position: absolute; left: 14px; top: 12px;
+    width: 21px; height: 21px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 800; color: #fff;
+  }
+  .note::before { background: #4a7fb5; }
+  .tip::before { background: var(--accent); }
+  .warn::before { background: #cf8330; }
+  .danger::before { background: var(--danger); }
+
+  /* ---- steps ---- */
+  .steps { list-style: none; padding: 0; margin: 16px 0 0; counter-reset: step; }
+  .steps > li {
+    counter-increment: step; position: relative; margin: 0 0 14px;
+    padding: 16px 18px 16px 62px; border: 1px solid var(--line);
+    border-radius: 12px; background: #fffdf8;
+  }
+  .steps > li::before {
+    content: counter(step); position: absolute; left: 16px; top: 15px;
+    width: 30px; height: 30px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-weight: 800; font-size: 14px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .steps > li > strong { display: block; margin-bottom: 2px; }
+  .steps > li p { margin: 4px 0 0; color: var(--ink-soft); font-size: 15px; }
+  .steps > li p strong { display: inline; font-weight: 700; color: var(--ink); }
+
+  /* ---- panel mock ---- */
+  .panel {
+    background: #1b1f22; border-radius: 12px; padding: 16px 18px;
+    font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    font-size: 13px; line-height: 1.8; color: #cfd6d3;
+    overflow-x: auto; border: 1px solid #2c3236;
+    white-space: pre;
+  }
+  .panel .title { color: #7fd1b0; font-weight: 700; }
+  .panel .dim { color: #7d8884; }
+  .panel .on { color: #74d3a4; font-weight: 700; }
+  .panel .rule { color: #39413f; }
+  .panel b { color: #eef3f1; font-weight: 700; }
+  .panel .bar {
+    display: inline-block; width: 78px; height: 9px; border-radius: 3px;
+    background: #2a3134; vertical-align: 0; overflow: hidden; margin-right: 4px;
+  }
+  .panel .bar .fill {
+    display: block; width: 45%; height: 100%; border-radius: 3px;
+    background: linear-gradient(90deg, #6fca9a, #58b98a);
+  }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .05em;
+    padding: 1px 7px; border-radius: 5px; vertical-align: 1px; margin-left: 6px;
+  }
+  .tag.a { background: #22483c; color: #8fe0bd; }
+  .tag.b { background: #3b3324; color: #e8c184; }
+  .tag.c { background: #3a2b2d; color: #f0a89c; }
+  .legend { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 9px; }
+  .legend li {
+    margin: 0; font-size: 14.7px; display: grid;
+    grid-template-columns: minmax(96px, max-content) 1fr;
+    gap: 4px 16px; align-items: baseline;
+  }
+  .legend li > .swatch {
+    font-weight: 700; color: var(--ink);
+    font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace; font-size: 13px;
+  }
+  .legend li > span:last-child { color: var(--ink-soft); }
+
+  /* ---- tables ---- */
+  .tablewrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14.7px; min-width: 520px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f7f2e7; font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-soft); }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:nth-child(even) { background: #fdfbf6; }
+  td code { white-space: nowrap; }
+
+  /* ---- accordions ---- */
+  details {
+    border: 1px solid var(--line); border-radius: 12px; margin: 10px 0;
+    background: #fffdf8; overflow: hidden;
+  }
+  details[open] { box-shadow: 0 2px 10px rgba(43,42,38,.05); }
+  summary {
+    cursor: pointer; padding: 13px 16px; font-weight: 650; font-size: 15.4px;
+    list-style: none; display: flex; align-items: center; gap: 10px;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: "+"; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 6px;
+    background: var(--accent-soft); color: var(--accent); font-weight: 800;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+  }
+  details[open] summary::before { content: "\2212"; }
+  summary:hover { background: #fbf6ea; }
+  .acc-body { padding: 0 16px 14px 46px; border-top: 1px solid var(--line); }
+  .acc-body p:first-child { margin-top: 12px; }
+  .acc-body ul { margin-top: 6px; }
+
+  /* ---- command grid ---- */
+  .cmds { display: grid; gap: 10px; margin-top: 14px; }
+  .cmd {
+    display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px;
+    align-items: baseline; padding: 10px 14px; border: 1px solid var(--line);
+    border-radius: 10px; background: #fffdf8;
+  }
+  .cmd code { white-space: nowrap; display: block; }
+  .cmd span { color: var(--ink-soft); font-size: 14.7px; }
+  .cmd .sep { color: var(--ink-soft); font-weight: 400; }
+
+  /* ---- checklist ---- */
+  .check { list-style: none; padding: 0; margin: 12px 0; }
+  .check li { padding-left: 30px; position: relative; margin: 9px 0; }
+  .check li::before {
+    content: ""; position: absolute; left: 0; top: 5px;
+    width: 17px; height: 17px; border: 2px solid #c3b89f; border-radius: 5px; background: #fff;
+  }
+
+  footer { text-align: center; color: var(--ink-soft); font-size: 13px; margin-top: 34px; }
+
+  @media print {
+    body { background: #fff; }
+    .wrap { max-width: none; padding: 0; }
+    section, header.hero { box-shadow: none; break-inside: avoid; page-break-inside: avoid; }
+    .btn { display: none; }
+    details { break-inside: avoid; }
+    details:not([open]) .acc-body { display: block; }
+  }
+  @media (max-width: 620px) {
+    h1 { font-size: 27px; }
+    section { padding: 20px 18px; }
+    header.hero { padding: 24px 20px; }
+    .cmd { grid-template-columns: 1fr; gap: 3px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="kicker"><span class="dot"></span> Start here &middot; read once, takes 3 minutes</div>
+  <h1>mheiris
+    <span class="sub">A quiet little companion for Petit Planet &mdash; runs on your PC, keeps to itself.</span>
+  </h1>
+  <p class="lede">
+    mheiris watches the network traffic your own game already sends, understands it, and can
+    handle the repetitive parts of play: catching creatures, eating before stamina runs out,
+    cooking your usual dish, and reloading an empty scene. Everything stays on your computer.
+  </p>
+  <div class="pillrow">
+    <span class="pill">Nothing to install</span>
+    <span class="pill">No account or login</span>
+    <span class="pill">Nothing uploaded</span>
+    <span class="pill neutral">Windows 10 / 11, 64-bit</span>
+  </div>
+  <div class="startbox">
+    <a class="btn" href="#quickstart">Start in 4 steps &rarr;</a>
+    <p>Double-click <code>mheiris.cmd</code> whenever you want to play. Windows will ask for
+      Administrator permission once each time &mdash; that is needed to read the game's packets.</p>
+  </div>
+</header>
+
+<section id="contents">
+  <h2>What is on this page</h2>
+  <div class="toc">
+    <a href="#what"><span>01</span> What mheiris does</a>
+    <a href="#need"><span>02</span> What you need</a>
+    <a href="#quickstart"><span>03</span> First time: 4 steps</a>
+    <a href="#screen"><span>04</span> Reading the screen</a>
+    <a href="#teach"><span>05</span> Teach it once</a>
+    <a href="#commands"><span>06</span> Commands</a>
+    <a href="#daily"><span>07</span> Every day after that</a>
+    <a href="#trouble"><span>08</span> When something is off</a>
+    <a href="#privacy"><span>09</span> Privacy and safety</a>
+    <a href="#files"><span>10</span> The folder</a>
+    <a href="#faq"><span>11</span> Questions</a>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="what">
+  <h2><span class="num">01</span> What mheiris does</h2>
+  <p>
+    When you play Petit Planet, your game talks to the game's server over the network. mheiris
+    sits on your own computer, reads that conversation, and offers to do a few things for you.
+    It never edits the game, never changes game files, and never decides anything from inside the
+    game's memory.
+  </p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Feature</th><th>What happens</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Auto capture</strong></td><td>Catches creatures as they appear in the scene you are in, waiting at least half a second between attempts so the server stays happy.</td></tr>
+        <tr><td><strong>Auto eat</strong></td><td>Eats one of your meals when stamina drops below a level you choose. Default is 15%.</td></tr>
+        <tr><td><strong>Auto cook</strong></td><td>Keeps your usual dish stocked, preferring the daily Catch of the Day. It only works with a recipe you have cooked by hand once.</td></tr>
+        <tr><td><strong>Scene reload</strong></td><td>When a scene has no creatures left, it refreshes that scene so new ones appear. This is what keeps capture going.</td></tr>
+        <tr><td><strong>Fast travel</strong></td><td>Remembers travel points you have used and can send you back to them with <code>go</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    <strong>You are always in charge.</strong> Every feature has an on/off switch, and <code>cap off</code>
+    stops capturing instantly. Nothing runs unless you started the tool.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="need">
+  <h2><span class="num">02</span> What you need</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Item</th><th>Details</th></tr></thead>
+      <tbody>
+        <tr><td>Windows</td><td>Windows 10 or Windows 11, 64-bit.</td></tr>
+        <tr><td>Petit Planet</td><td>Installed and able to log in normally.</td></tr>
+        <tr><td>Administrator</td><td>Click <strong>Yes</strong> on the Windows prompt each time you start. This is for the packet-capture driver.</td></tr>
+        <tr><td>Node.js</td><td><strong>Not needed.</strong> A private copy is included in the <code>runtime</code> folder.</td></tr>
+        <tr><td>Internet</td><td>Only for the game itself. mheiris only talks to your own PC.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warn">
+    <strong>Keep the folder somewhere normal.</strong> For example <code>C:\Users\&lt;you&gt;\Documents\mheiris</code>.
+    Do not run it from inside a ZIP file, from a USB stick you unplug, or from a read-only folder like
+    <code>Program Files</code> &mdash; it needs to save its own settings next to itself.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="quickstart">
+  <h2><span class="num">03</span> First time: 4 steps</h2>
+  <ol class="steps">
+    <li>
+      <strong>Keep the whole folder together</strong>
+      <p>If you received a ZIP, right-click it, choose <em>Extract All</em>, and pick a normal folder.
+        Keep every subfolder (<code>runtime</code>, <code>client</code>, <code>server</code>,
+        <code>shared</code>) together with the <code>.cmd</code> files. You can move the finished
+        folder somewhere like Documents.</p>
+    </li>
+    <li>
+      <strong>Double-click <code>mheiris.cmd</code></strong>
+      <p>Windows shows a blue "Do you want to allow this app to make changes?" prompt. Click <strong>Yes</strong>.
+        A black console window opens and stays open &mdash; that window <em>is</em> the tool. This guide
+        opens automatically the first time.</p>
+    </li>
+    <li>
+      <strong>Start Petit Planet and log in</strong>
+      <p>If the game was already running before you started mheiris, change scene once
+        (or restart the game). That lets the tool see a fresh scene.</p>
+    </li>
+    <li>
+      <strong>Wait for the panel to fill in</strong>
+      <p>Within a few seconds the panel shows your scene, how many creatures are around, and your bag
+        count. You are live. Type <code>help</code> at any time for the command list.</p>
+    </li>
+  </ol>
+
+  <h3>What "good" looks like</h3>
+  <pre><code>mheiris 0m42s   scene 10000040   creatures 12   bag 117
+--------------------------------------------------------
+  capture  ON   84 caught   2 missed   130ms apart
+  cook     ON   Catch of the Day Soup  2 in bag (keep 3)   will cook
+  eat      ON   [#########-------] 18/40   eats at 6   4 food
+  reload   ON   6 reloaded   working</code></pre>
+  <p>If your window shows something close to this, everything is working. The numbers will differ.</p>
+
+  <div class="tip">
+    <strong>To stop:</strong> close the console window, press <kbd>Ctrl</kbd>+<kbd>C</kbd>, type
+    <code>quit</code>, or double-click <code>Stop-mheiris.cmd</code>. All four do the same thing.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="screen">
+  <h2><span class="num">04</span> Reading the screen</h2>
+  <p>
+    The top four lines are a live status panel that redraws in place. Below it, events scroll up
+    like a chat log: every capture, cook, meal and scene reload appears there with a timestamp, so
+    you can always see what just happened.
+  </p>
+  <div class="panel"><span class="title">mheiris</span> <span class="dim">0m42s</span>   <span class="dim">scene</span> 10000040   <span class="dim">creatures</span> 12   <span class="dim">bag</span> 117
+<span class="rule">--------------------------------------------------------------</span>
+  <b>capture</b>  <span class="on">ON </span>      84 <span class="dim">caught</span>   2 <span class="dim">missed</span>   <span class="dim">130ms apart</span>
+  <b>cook</b>     <span class="on">ON </span>      Catch of the Day Soup   <b>2</b> <span class="dim">in bag (keep 3)</span>   <span class="dim">will cook</span>
+  <b>eat</b>      <span class="on">ON </span>      <span class="bar"><span class="fill"></span></span> <b>18</b><span class="dim">/40</span>   <span class="dim">eats at 6</span>   4 <span class="dim">food</span>
+  <b>reload</b>   <span class="on">ON </span>      6 <span class="dim">reloaded</span>   <span class="dim">working</span></div>
+
+  <h4>Top line</h4>
+  <ul class="legend">
+    <li><span class="swatch">mheiris 0m42s</span><span>how long the tool has been running.</span></li>
+    <li><span class="swatch">scene</span><span>the scene you are in. Changes when you travel.</span></li>
+    <li><span class="swatch">creatures</span><span>creatures currently tracked around you. <code>0</code> on your home island is normal.</span></li>
+    <li><span class="swatch">bag</span><span>number of item stacks the tool can see in your bag.</span></li>
+  </ul>
+
+  <h4>Capture row</h4>
+  <ul class="legend">
+    <li><span class="swatch">84 caught</span><span>confirmed catches this session.</span></li>
+    <li><span class="swatch">2 missed</span><span>attempts the server rejected or that timed out. A few is normal.</span></li>
+    <li><span class="swatch">130ms apart</span><span>current gap between attempts. It speeds up and slows down on its own.</span></li>
+    <li><span class="swatch">throttled</span><span>the server asked it to slow down; it backed off by itself.</span></li>
+    <li><span class="swatch">PAUSED</span><span>see <a href="#t-stale">capture paused</a> below.</span></li>
+  </ul>
+
+  <h4>Cook and eat rows</h4>
+  <ul class="legend">
+    <li><span class="swatch">2 in bag (keep 3)</span><span>portions of your dish left, and your target stock level.</span></li>
+    <li><span class="swatch">will cook</span><span>what the cooker is doing. It can also say <code>cooking</code>, or name what you ran out of, such as <code>out of Grass Carp</code>.</span></li>
+    <li><span class="swatch">18/40</span><span>stamina now and maximum. The bar turns amber then red as it drops.</span></li>
+    <li><span class="swatch">eats at 6</span><span>the stamina number that triggers a meal.</span></li>
+  </ul>
+
+  <h4>Reload row</h4>
+  <ul class="legend">
+    <li><span class="swatch">6 reloaded</span><span>how many times the scene was refreshed to find new creatures.</span></li>
+    <li><span class="swatch">working</span><span>a reload is in progress right now. This is normal and brief.</span></li>
+    <li><span class="swatch">paused</span><span>the scene kept coming back empty, so it stopped. See <a href="#t-reload">reload trouble</a>.</span></li>
+  </ul>
+
+  <div class="note">
+    Nothing on this screen scrolls away. The panel keeps the current numbers, and the log above it
+    keeps the history.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="teach">
+  <h2><span class="num">05</span> Teach it once</h2>
+  <p>
+    Three things cannot be guessed safely on a fresh install, because they differ per account or per
+    recipe. Each one is learned from a single normal action, then remembered forever &mdash; including
+    across restarts and updates.
+  </p>
+  <ol class="steps">
+    <li>
+      <strong>Catch one creature by hand</strong>
+      <p>Only needed if the capture row ever says <code>PAUSED</code> or the log mentions a rejected
+        capture. This teaches it your exact catch request.</p>
+    </li>
+    <li>
+      <strong>Eat one food item by hand</strong>
+      <p>Teaches it which request to send and which meals you actually carry.</p>
+    </li>
+    <li>
+      <strong>Cook your usual dish by hand, once</strong>
+      <p>Teaches it the recipe, the stove, and the ingredients. After that, auto cook can top the dish
+        up on its own.</p>
+    </li>
+  </ol>
+  <div class="tip">
+    Do these while the tool is running and in the same session. Once is enough &mdash; you do not need
+    to repeat it every time you play.
+  </div>
+
+  <h3>First-session checklist</h3>
+  <ul class="check">
+    <li>The panel shows a scene number instead of a dash.</li>
+    <li>The capture row is <code>ON</code> and <em>caught</em> starts going up when creatures are around.</li>
+    <li>You have cooked your usual dish by hand once, so the cook row names a dish.</li>
+    <li>You have eaten once, so the stamina bar shows real numbers.</li>
+    <li>Optional: travel somewhere and use <code>travel</code> to see your points appear.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ -->
+<section id="commands">
+  <h2><span class="num">06</span> Commands</h2>
+  <p>Type these into the console window and press <kbd>Enter</kbd>. Case does not matter.</p>
+
+  <h3>Everyday</h3>
+  <div class="cmds">
+    <div class="cmd"><code>help</code><span>The full command list, grouped.</span></div>
+    <div class="cmd"><code>status</code><span>A detailed read-out plus the panel.</span></div>
+    <div class="cmd"><code>defaults</code><span>Restore the standard setup: capture on, eat at 15%, keep 3 dishes, rapid reload.</span></div>
+    <div class="cmd"><code>quit</code><span>Stop everything and close.</span></div>
+  </div>
+
+  <h3>Capture</h3>
+  <div class="cmds">
+    <div class="cmd"><code>cap on / cap off</code><span>Turn auto capture on or off.</span></div>
+    <div class="cmd"><code>cap gap 800</code><span>Wait at least 800 ms between catches. The minimum is 500 ms and cannot be lowered.</span></div>
+  </div>
+
+  <h3>Eating</h3>
+  <div class="cmds">
+    <div class="cmd"><code>eat on / eat off</code><span>Turn auto eating on or off.</span></div>
+    <div class="cmd"><code>eat 20</code><span>Eat when stamina drops below 20%. Any number from 1 to 90.</span></div>
+  </div>
+
+  <h3>Cooking</h3>
+  <div class="cmds">
+    <div class="cmd"><code>cook on / cook off</code><span>Turn auto cooking on or off.</span></div>
+    <div class="cmd"><code>cook reserve 3</code><span>Keep 3 portions of each dish in the bag.</span></div>
+    <div class="cmd"><code>cook list</code><span>Show the recipes it knows, and how many portions you have.</span></div>
+    <div class="cmd"><code>cook now</code><span>Cook one batch immediately, even if you are above the reserve.</span></div>
+  </div>
+
+  <h3>Scenes and travel</h3>
+  <div class="cmds">
+    <div class="cmd"><code>resync on / resync off</code><span>Reload empty scenes to bring creatures back.</span></div>
+    <div class="cmd"><code>resync now</code><span>Reload the current scene once.</span></div>
+    <div class="cmd"><code>travel</code><span>List the travel points it has learned.</span></div>
+    <div class="cmd"><code>go 10020</code><span>Travel to that point by its number.</span></div>
+    <div class="cmd"><code>reload rapid / refresh / off</code><span>Choose how the scene refreshes. <code>rapid</code> is the fast path and the default.</span></div>
+  </div>
+
+  <h3>Housekeeping</h3>
+  <div class="cmds">
+    <div class="cmd"><code>log on / log off</code><span>Print every event as it happens, for troubleshooting.</span></div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="daily">
+  <h2><span class="num">07</span> Every day after that</h2>
+  <p>The routine is short once the first session is done.</p>
+  <ol class="steps">
+    <li><strong>Start the game first, or the tool first &mdash; either works.</strong>
+      <p>Starting the tool first is slightly smoother. If you started it second, change scene once.</p></li>
+    <li><strong>Double-click <code>mheiris.cmd</code> and click Yes on the prompt.</strong>
+      <p>It reuses everything it learned last time. You do not teach it again.</p></li>
+    <li><strong>Play.</strong>
+      <p>Check the panel once in a while. If a number looks wrong, the troubleshooting section below
+        names every state you can see.</p></li>
+    <li><strong>Stop when you are done.</strong>
+      <p>Close the window or run <code>Stop-mheiris.cmd</code>. Nothing is left running in the background.</p></li>
+  </ol>
+  <div class="note">
+    <strong>It remembers.</strong> Your toggles, chosen thresholds, cook reserve, learned recipes and
+    travel points are saved in <code>server\state-cache.json</code>. Delete that one file to start
+    completely fresh.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="trouble">
+  <h2><span class="num">08</span> When something is off</h2>
+  <p>
+    Start with <code>status</code> in the console, then find the matching entry below. If nothing
+    helps, run <code>Troubleshoot-mheiris.cmd</code> &mdash; it writes one text file with everything a
+    helper would need.
+  </p>
+
+  <details open>
+    <summary>Nothing happens when I double-click <code>mheiris.cmd</code></summary>
+    <div class="acc-body">
+      <ul>
+        <li>Right-click the file and choose <strong>Run as administrator</strong>. A console window
+          should appear and stay open.</li>
+        <li>If a window flashes and disappears, open the folder, type <code>cmd</code> in the address
+          bar and press Enter, then run <code>mheiris.cmd</code> to read the error.</li>
+        <li>If Windows says it cannot find the file, you are probably still inside the ZIP. Extract it first.</li>
+        <li>If you see <em>This folder is read-only</em>, move the folder somewhere like Documents and
+          try again.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>The Administrator prompt keeps coming back, or I clicked No</summary>
+    <div class="acc-body">
+      <p>Reading game traffic needs the elevated capture driver, so the prompt appears once per start.
+        That is expected. If you declined, the tool exits without doing anything.</p>
+      <ul>
+        <li>Click <strong>Yes</strong> on the prompt. It is a standard Windows dialog, not a download.</li>
+        <li>If Windows SmartScreen appears instead, choose <strong>More info &rarr; Run anyway</strong>.</li>
+        <li>If you are on a work or school PC, an IT policy may block elevation.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>The panel says <code>waiting for the game's first packet...</code> forever</summary>
+    <div class="acc-body">
+      <p>The tool has not seen any game traffic yet.</p>
+      <ul>
+        <li>Is Petit Planet actually running and logged in? A game sitting on the launcher does not
+          send scene traffic.</li>
+        <li>Change scene once, or travel. This forces a fresh packet.</li>
+        <li>Are you running it as administrator? Without it the capture driver cannot attach.</li>
+        <li>If your antivirus or firewall asked about <code>windivert-pipe.exe</code> or
+          <code>node.exe</code>, allow it on private networks.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details id="t-stale">
+    <summary>Capture says <code>PAUSED</code> or the log mentions a rejected capture</summary>
+    <div class="acc-body">
+      <p>The tool tried its learned capture request several times and the server kept refusing it.
+        Rather than spam the server, it stopped and is asking for a fresh example.</p>
+      <ol>
+        <li>Catch one creature by hand in the game, normally.</li>
+        <li>The tool watches that real request and replaces its stale copy.</li>
+        <li>Capture resumes by itself &mdash; nothing else to do.</li>
+      </ol>
+      <p>This usually happens after a game update. Doing it once is enough.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Capture runs but nothing is caught</summary>
+    <div class="acc-body">
+      <ul>
+        <li>Check the <code>creatures</code> number. If it is <code>0</code>, there is nothing to catch
+          here &mdash; your home island has no catchable creatures. Travel to a creature scene.</li>
+        <li>If <em>missed</em> climbs quickly with <em>throttled</em> staying still, the creatures may
+          have already been removed from the server. Wait for the next scene.</li>
+        <li>If <em>throttled</em> climbs, the server is limiting you. It backs off automatically. Raising
+          the gap helps: <code>cap gap 1000</code>.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details id="t-reload">
+    <summary>The reload row is paused, or it reloads over and over</summary>
+    <div class="acc-body">
+      <ul>
+        <li><strong>Paused</strong> means the scene came back empty several times in a row, so reloading
+          was stopped to avoid a loop. Travel somewhere with creatures, or type <code>resync on</code>.</li>
+        <li><strong>Reloading while creatures are on screen</strong> should not happen. Type
+          <code>resync off</code> or <code>cap off</code> to stop it immediately, and note what the
+          panel said.</li>
+        <li>Reloads have a minimum gap of 1.5 seconds. A short burst after clearing a scene is normal.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>Auto eat does nothing</summary>
+    <div class="acc-body">
+      <ul>
+        <li>Is the stamina bar showing numbers? If it says <code>stamina unknown</code>, no stamina
+          packet has arrived yet. Stamina updates as you play.</li>
+        <li>Do you actually have food in your bag? The eat row shows a food count.</li>
+        <li>Have you eaten one item by hand while the tool was running? That is what teaches it the request.</li>
+        <li>Is the threshold sensible for you? <code>eat 25</code> eats earlier than <code>eat 10</code>.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>Auto cook says it needs ingredients, or does nothing</summary>
+    <div class="acc-body">
+      <ul>
+        <li>The cook row names what it ran out of, for example <code>needs Grass Carp</code>. Stock the fish.</li>
+        <li>It only cooks at the stove where you taught it the recipe. If you are elsewhere it waits
+          instead of sending requests the server would reject.</li>
+        <li>Has a recipe been learned? <code>cook list</code> shows what it knows. If the list is empty,
+          cook your dish by hand once with the tool running.</li>
+        <li>Want to change recipe? Cook the new dish by hand once; it learns that too.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>Fast travel <code>go</code> does nothing, or a point is rejected</summary>
+    <div class="acc-body">
+      <ul>
+        <li>The point may have been learned on a different character. Travel there by hand again so it
+          relearns it.</li>
+        <li>If it is not listed at all, use <code>travel</code> after you have teleported somewhere in game.</li>
+        <li>After a big game update, old points may stop working. Relearn them.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>A port is already in use, or two copies are running</summary>
+    <div class="acc-body">
+      <ul>
+        <li><code>mheiris.cmd</code> already stops a previous copy when it starts. If something is stuck,
+          run <code>Stop-mheiris.cmd</code> first.</li>
+        <li>Only one copy is needed. Two copies fight over the same port and driver.</li>
+        <li>To use a different port, see the advanced section in the README.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>Everything worked yesterday and not today</summary>
+    <div class="acc-body">
+      <ol>
+        <li>Run <code>Stop-mheiris.cmd</code>.</li>
+        <li>Delete <code>server\state-cache.json</code>.</li>
+        <li>Start again and repeat the "teach it once" steps.</li>
+      </ol>
+      <p>This resets everything the tool has learned. Your settings go back to the defaults.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>How do I build a report to send for help?</summary>
+    <div class="acc-body">
+      <p>Double-click <code>Troubleshoot-mheiris.cmd</code>. It writes
+        <code>logs\mheiris-report.txt</code> and opens it in Notepad. The report contains your Windows
+        version, whether the game is running, which tool files are present, the settings, and the last
+        300 lines of the run log.</p>
+      <p>It contains no player name, no account ID and no game data.</p>
+    </div>
+  </details>
+</section>
+
+<!-- ============================================================ -->
+<section id="privacy">
+  <h2><span class="num">09</span> Privacy and safety</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Question</th><th>Answer</th></tr></thead>
+      <tbody>
+        <tr><td>Does anything get uploaded?</td><td>No. The relay, the capture proxy and the decoder all run on <code>127.0.0.1</code>. The only network traffic is the game's own.</td></tr>
+        <tr><td>Do I enter an account or ID?</td><td>No. Your player details are read from the game's own packets. There is nothing to sign into.</td></tr>
+        <tr><td>Does it modify game files?</td><td>No. Nothing is installed into the game folder, and no game file is touched.</td></tr>
+        <tr><td>What is read from the game process?</td><td>One 4096-byte decryption table per connection, so the packets can be unscrambled. It is never uploaded or written anywhere but your own folder.</td></tr>
+        <tr><td>Does it install services or start with Windows?</td><td>No. Nothing is registered. When the console window closes, it is gone.</td></tr>
+        <tr><td>What is in the support report?</td><td>Windows version, process names, file presence, settings, and the run log. No player data.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warn">
+    Use it on the account you play. Learned capture requests and travel points are tied to that
+    character; a different character may need to relearn them.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="files">
+  <h2><span class="num">10</span> The folder</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Path</th><th>What it is</th></tr></thead>
+      <tbody>
+        <tr><td><code>mheiris.cmd</code></td><td>The start button. Double-click this to play.</td></tr>
+        <tr><td><code>Stop-mheiris.cmd</code></td><td>Stops a running copy.</td></tr>
+        <tr><td><code>Troubleshoot-mheiris.cmd</code></td><td>Builds a support report in <code>logs</code>.</td></tr>
+        <tr><td><code>START-HERE.html</code></td><td>This guide.</td></tr>
+        <tr><td><code>README.txt</code></td><td>Short reference: commands, options, technical notes.</td></tr>
+        <tr><td><code>cli.js</code></td><td>The main program. You do not need to open it.</td></tr>
+        <tr><td><code>client-config.json</code></td><td>Settings: game process name and port. Safe to edit in Notepad while stopped.</td></tr>
+        <tr><td><code>server\state-cache.json</code></td><td>Created while running. Everything it has learned. Delete it to reset.</td></tr>
+        <tr><td><code>logs\last-run.txt</code></td><td>A plain-text copy of the last session's console output.</td></tr>
+        <tr><td><code>runtime\node.exe</code></td><td>The bundled runtime. Do not delete.</td></tr>
+        <tr><td><code>client\</code>, <code>server\</code>, <code>shared\</code></td><td>Program code and data. Leave as is.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Moving, resetting, removing</h3>
+  <ul>
+    <li><strong>Move it:</strong> stop the tool, then move or copy the whole folder. Everything stays inside it.</li>
+    <li><strong>Keep your settings on a new PC:</strong> copy <code>server\state-cache.json</code> along with the folder.</li>
+    <li><strong>Reset:</strong> stop the tool and delete <code>server\state-cache.json</code>.</li>
+    <li><strong>Remove it:</strong> stop the tool and delete the folder. There is nothing else to clean up.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ -->
+<section id="faq">
+  <h2><span class="num">11</span> Questions</h2>
+
+  <details>
+    <summary>Will this get me banned?</summary>
+    <div class="acc-body">
+      <p>mheiris only sends the same requests the game itself sends, at a deliberately limited rate,
+        and it never modifies the game. Even so, any tool that automates play is used at your own risk
+        and may conflict with the game's rules. Decide for yourself before using it.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Can I use only some features?</summary>
+    <div class="acc-body">
+      <p>Yes. Each feature has its own switch. For example <code>cap off</code> leaves cooking, eating
+        and travel working. Many people keep auto eat on and capture off.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Do I have to keep the console window open?</summary>
+    <div class="acc-body">
+      <p>Yes. That window is the tool. Closing it stops everything. You can minimise it and forget
+        about it.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Why does Windows ask for permission every single time?</summary>
+    <div class="acc-body">
+      <p>The packet-capture driver needs elevated access, and Windows intentionally does not let an app
+        remember that permanently. It is the same prompt you see for any tool that inspects network
+        traffic.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Does it work if the game updates?</summary>
+    <div class="acc-body">
+      <p>Usually. It relearns requests from your own client, so small changes are handled
+        automatically. A big protocol change would need a new build of the tool.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>My antivirus flags it. Is that expected?</summary>
+    <div class="acc-body">
+      <p>Tools that read network traffic and attach to another process look suspicious to security
+        software by nature. The bundled capture driver is the well-known open-source WinDivert project,
+        and the license is included in <code>client\helpers\windivert\</code>. If you are not
+        comfortable allowing it, do not use the tool.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Where do I report a problem?</summary>
+    <div class="acc-body">
+      <p>Run <code>Troubleshoot-mheiris.cmd</code>, then share
+        <code>logs\mheiris-report.txt</code> together with a one-line description of what you expected
+        and what happened instead.</p>
+    </div>
+  </details>
+</section>
+
+<footer>
+  mheiris &middot; a local companion for Petit Planet &middot; nothing leaves your PC<br>
+  This page works offline. Keep it next to <code>mheiris.cmd</code>.
+</footer>
+
+</div>
+</body>
+</html>
