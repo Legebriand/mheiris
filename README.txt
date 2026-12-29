@@ -101,7 +101,7 @@ Delete that file to start fresh.
 
 OPTIONS (optional)
 ------------------
-Start-mheiris arguments, for example:
+Extra arguments for mheiris.cmd, for example:
 
   mheiris.cmd --game PetitPlanet --port 9443 --udp-port 40000
 

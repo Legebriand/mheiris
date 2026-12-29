@@ -30,30 +30,30 @@ const C = {
 const asciiSafe = process.env.PP_ASCII_UI === '1';
 
 // PP_FORCE_TTY lets the panel renderer be exercised from a pipe (tests).
-// When PP_LOG is set the run is captured to a plain text log instead, so the
-// in-place panel is switched off (it is unreadable in a file).
-const tty = (process.stdout.isTTY === true && !process.env.PP_LOG)
-  || process.env.PP_FORCE_TTY === '1';
+// The panel follows the real terminal; PP_LOG is an independent mirror and must
+// never switch the panel off, or the shipped launcher (which always sets PP_LOG
+// to keep a support log) would silently lose the live status panel.
+const tty = process.stdout.isTTY === true || process.env.PP_FORCE_TTY === '1';
 const color = tty ? C : { reset: '', dim: '', bold: '', green: '', yellow: '', red: '', cyan: '' };
 
-// Mirror everything written to stdout into a plain-text log file. Used by
+// Mirror real log lines (not the live panel) into a plain-text file. Used by
 // "Troubleshoot-mheiris.cmd" so a user can send one file when asking for help.
-let logStream = null;
+// Written synchronously: a buffered stream loses its tail when the process
+// exits, which used to leave an empty or truncated support log.
+let logFilePath = null;
 function attachLogFile(file) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    logStream = fs.createWriteStream(file, { flags: 'w' });
-    const write = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (chunk, encoding, callback) => {
-      try {
-        const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-        logStream.write(text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''));
-      } catch { /* logging must never break the tool */ }
-      return write(chunk, encoding, callback);
-    };
+    fs.writeFileSync(file, '');        // truncate any previous run
+    logFilePath = file;
   } catch {
-    logStream = null;
+    logFilePath = null;
   }
+}
+
+function fileLog(text) {
+  if (!logFilePath) return;
+  try { fs.appendFileSync(logFilePath, text + '\n'); } catch { /* logging must never break the tool */ }
 }
 
 function loadConfig() {
@@ -134,6 +134,7 @@ function log(msg, level = 'info') {
         : `${color.dim}. ${color.reset}`;
   clearStatus();
   process.stdout.write(`${color.dim}${stamp()}${color.reset} ${tag}${msg}\n`);
+  fileLog(`${stamp()} [${level}] ${msg}`);
   redrawPrompt();
 }
 

@@ -84,8 +84,16 @@ rem ---- keep a plain-text log of this run (handy when asking for help) ------
 if not exist "%~dp0logs" mkdir "%~dp0logs" >nul 2>&1
 set "PP_LOG=%~dp0logs\last-run.txt"
 
+rem NOTE: do NOT quote %NODE% together with %PPARGS% wrongly; the log path is
+rem passed through the environment, not as an argument, so a user folder with
+rem spaces still works.
 "%NODE%" "%~dp0cli.js" %PPARGS%
 set "CODE=%ERRORLEVEL%"
+
+rem If the console window was closed the node child can outlive us and keep
+rem holding port 9443. Sweep it so the next start never fails with EADDRINUSE.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'cli\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-Process -Name 'windivert-pipe' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue" >nul 2>&1
+
 if not "%CODE%"=="0" (
   echo.
   echo mheiris stopped with error code %CODE%.
