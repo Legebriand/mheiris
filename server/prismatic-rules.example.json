@@ -1,0 +1,12 @@
+{
+  "_comment": "Copy to server/prismatic-rules.local.json only after verifying with tools/analyze-prismatic.mjs. Requires enabled=true and validated=true.",
+  "enabled": true,
+  "validated": false,
+  "source": "manual example - not verified",
+  "rules": [
+    {
+      "field": 50,
+      "equals": 1
+    }
+  ]
+}

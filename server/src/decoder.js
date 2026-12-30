@@ -41,6 +41,33 @@ try {
   CMD_NAMES = JSON.parse(fs.readFileSync(path.join(HEREDIR, '..', 'data', 'cmd-names.json'), 'utf8'));
 } catch { /* command names unavailable */ }
 
+// Static creature table generated offline from entity-cfg + migu-assistant +
+// Gameta (see tools/build-creature-tables.mjs): configId -> { nameZh, nameEn,
+// speciesRarity (white/green/purple/gold or null), icon, codex }.
+let CREATURE_INFO = {};
+try {
+  CREATURE_INFO = JSON.parse(fs.readFileSync(path.join(HEREDIR, '..', 'data', 'creature-info.json'), 'utf8'));
+} catch { /* creature info unavailable */ }
+const BOOTSTRAP_KEY_FILE = path.join(HEREDIR, '..', 'data', 'xor-bootstrap-key.bin');
+function starFromSizeScale(scale) {
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) return null;
+  if (scale <= 3.0) return 1;
+  if (scale <= 52.0) return 2;
+  return 3;
+}
+const CATCH_TOOL_BY_KIND = { fish: 160, insect: 236, shore: 520 };
+const CATCH_AUX_DEFAULT = { x: 889, y: 441, dir: 1 };
+const OVERRIDES_FILE = path.join(HEREDIR, '..', 'entity-overrides.local.json');
+const PRISMATIC_RULES_FILE = path.join(HEREDIR, '..', 'prismatic-rules.local.json');
+function readJsonWithMtime(file, prev) {
+  try {
+    const st = fs.statSync(file);
+    if (prev && prev.mtimeMs === st.mtimeMs) return prev;
+    return { mtimeMs: st.mtimeMs, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
+  } catch {
+    return { mtimeMs: 0, data: null };
+  }
+}
 export function cmdName(id) {
   return CMD_NAMES[String(id)] || null;
 }
@@ -219,7 +246,7 @@ function isValidCaptureTemplate(fields) {
 }
 
 const SEMANTIC_CMDS = new Set([
-  5001, 5015, 5017, 5018, 10327, 10328, 920, 150, 8967, 10337, 108, 4329, 4314, 4318,
+  5001, 5012, 5015, 5017, 5018, 10327, 10328, 920, 150, 8967, 10337, 108, 4329, 4314, 4318,
   4589, 4590, 125, 124, 34, 364, 1670, 3403, 1630, 1631, 1634, 3931,
 ]);
 
@@ -258,7 +285,7 @@ const DEFAULT_LOOP = Object.freeze({
 
 function emptyAutoCapture() {
   return {
-    enabled: DEFAULT_LOOP.captureEnabled,
+    enabled: false, // automation is opt-in: never start capture automatically
     intervalMs: DEFAULT_LOOP.captureGapMs, // user's start gap; the governor can go below it
     paceMs: 0,            // last rate-limit backoff (display)
     running: true,
@@ -291,12 +318,15 @@ function emptyAutoCapture() {
     acks: [],             // FIFO [{ guid, configId, name, rpcId, at }] accepted, reward pending
     lastAcked: null,      // most recent acked attack (status)
     capturedGuids: new Set(),
+    skipPrismatic: true,            // never auto/manual capture confirmed prismatic creatures
+    unknownPrismaticPolicy: 'catch', // 'catch' | 'skip' for prismatic === null
+    skipSpecialShadow: false,        // optional preset: skip kind === 'specialshadow'
   };
 }
 
 function emptyAutoEat() {
   return {
-    enabled: DEFAULT_LOOP.eatEnabled,
+    enabled: false, // automation is opt-in
     fed: 0,
     attempts: 0,
     food: null,
@@ -318,7 +348,7 @@ function emptyAutoEat() {
 
 function emptyAutoCook() {
   return {
-    enabled: DEFAULT_LOOP.cookEnabled,
+    enabled: false, // automation is opt-in
     intervalMs: 1200,
     attempts: 0,
     completed: 0,
@@ -415,6 +445,78 @@ export function createDecoder(options = {}) {
   const verbose = options.verbose === true;
   let key = options.key || (options.keyFile === null ? null
     : loadKeyFile(options.keyFile || path.join(HEREDIR, '..', 'keys-key1.bin')));
+  let key2 = options.key2 ? Buffer.from(options.key2) : null;
+  let keyFlag = options.keyFlag !== undefined ? options.keyFlag : null;
+  const bootstrapKey = options.bootstrapKey ? Buffer.from(options.bootstrapKey)
+    : (options.bootstrapKeyFile === null ? null : loadKeyFile(options.bootstrapKeyFile || BOOTSTRAP_KEY_FILE));
+  let derivedKey = null; // session key K0 learned from cmd 102 field 25
+  let activeKeyC2S = key;
+  let activeKeyS2C = key;
+  let framesWithKey = 0;
+  let keyFailures = 0;
+  let keyReady = false;
+  const KEY_READY_MIN_FRAMES = 5;
+  const KEY_FAILURE_LIMIT = 3;
+  const overridesFile = options.overridesFile === undefined ? OVERRIDES_FILE : options.overridesFile;
+  const rulesFile = options.prismaticRulesFile === undefined ? PRISMATIC_RULES_FILE : options.prismaticRulesFile;
+  let overridesCache = { mtimeMs: -1, data: null };
+  let rulesCache = { mtimeMs: -1, data: null };
+  let lastLocalTablesCheck = 0;
+  const refreshLocalTables = (force = false) => {
+    const nowMs = Date.now();
+    if (!force && nowMs - lastLocalTablesCheck < 2000) return;
+    lastLocalTablesCheck = nowMs;
+    if (overridesFile) overridesCache = readJsonWithMtime(overridesFile, overridesCache);
+    if (rulesFile) rulesCache = readJsonWithMtime(rulesFile, rulesCache);
+  };
+  refreshLocalTables(true);
+  const creatureOverrideOf = (configId) => {
+    const d = overridesCache.data;
+    if (!d || typeof d !== 'object') return null;
+    const key = String(configId);
+    const ov = d[key] || (d.creatures && d.creatures[key]) || null;
+    return ov && typeof ov === 'object' ? ov : null;
+  };
+  const prismaticRulesState = () => {
+    const d = rulesCache.data;
+    if (!d || typeof d !== 'object') return { enabled: false, validated: false, rules: [] };
+    const rules = Array.isArray(d.rules) ? d.rules.filter((r) => r && Number.isInteger(Number(r.field))) : [];
+    const enabled = d.enabled === true && d.validated === true && rules.length > 0;
+    return { enabled, validated: d.validated === true, rules, source: d.source || null };
+  };
+  const matchPrismaticRule = (m, rule) => {
+    const entry = pfield(m, Number(rule.field));
+    if (rule.present === true) return !!entry;
+    if (rule.present === false) return !entry;
+    if (!entry) return false;
+    const v = numOf(entry, null);
+    if (rule.equals !== undefined) return v === Number(rule.equals);
+    if (rule.nonzero === true) return Number(v || 0) !== 0;
+    if (rule.notEquals !== undefined) return Number(v || 0) !== Number(rule.notEquals);
+    return false;
+  };
+  const prismaticOf = (configId, m) => {
+    const ov = creatureOverrideOf(configId);
+    if (ov && typeof ov.prismatic === 'boolean') return { value: ov.prismatic, source: 'override' };
+    const rules = prismaticRulesState();
+    if (rules.enabled) {
+      for (const rule of rules.rules) {
+        if (matchPrismaticRule(m, rule)) return { value: true, source: 'rule' };
+      }
+      return { value: false, source: 'rule' };
+    }
+    return { value: null, source: null };
+  };
+  const entitySampleBuf = options.collectEntitySamples ? [] : null;
+  const entitySampleLimit = Number.isFinite(options.entitySampleLimit) ? options.entitySampleLimit : 20000;
+  const recordEntitySample = (m, guid, configId) => {
+    if (!entitySampleBuf || entitySampleBuf.length >= entitySampleLimit) return;
+    const fields = (m || []).map((e) => ({
+      f: e.f, w: e.w, v: e.v, f32: e.f32, d: e.d, len: e.len,
+      raw: e.raw ? (Buffer.from(e.raw).toString('hex').slice(0, 128) + ':' + e.raw.length) : undefined,
+    }));
+    entitySampleBuf.push({ guid: String(guid), configId, at: Date.now(), fields });
+  };
   const streams = {
     c2s: new KcpStream('c2s'),
     s2c: new KcpStream('s2c'),
@@ -864,12 +966,36 @@ export function createDecoder(options = {}) {
     const cfg = resolveEntityCfg(configId, type);
     const kind = cfg ? cfg.kind : '';
     if (!kind || kind === 'shell') return null; // creature entities only; shells are skipped
+    const info = CREATURE_INFO[String(configId)] || null;
+    const ov = creatureOverrideOf(configId);
+    const nameZh = (ov && typeof ov.nameZh === 'string' && ov.nameZh.trim()) ? ov.nameZh.trim()
+      : (info && info.nameZh ? info.nameZh : null);
+    const speciesRarity = (ov && ov.speciesRarity !== undefined)
+      ? (ov.speciesRarity || null)
+      : (info && info.speciesRarity ? info.speciesRarity : null);
+    const prism = prismaticOf(configId, m);
+    recordEntitySample(m, guid, configId);
+    const sizeEntry = pfield(m, 20);
+    const sizeScale = sizeEntry && typeof sizeEntry.d === 'number' && Number.isFinite(sizeEntry.d) ? Number(sizeEntry.d.toFixed(4)) : null;
+    const sizeStar = starFromSizeScale(sizeScale);
     const pos = readLocation(pfield(m, 4));
     return {
       guid: String(guid),
       configId,
       type,
       name: cfg.name,
+      nameZh,
+      py: info && info.py ? info.py : null,
+      displayName: nameZh || cfg.name,
+      speciesRarity,
+      rarity: info && info.rarity ? info.rarity : null,
+      qualityRank: info && info.qualityRank !== undefined ? info.qualityRank : null,
+      sizeScale,
+      sizeStar,
+      icon: info && info.icon ? info.icon : null,
+      prismatic: prism.value,
+      prismaticSource: prism.source,
+      codex: info && info.codex ? info.codex : null,
       kind,
       x: pos ? pos.x : null,
       y: pos ? pos.y : 0,
@@ -968,7 +1094,7 @@ export function createDecoder(options = {}) {
 
   // cmd 5018 s2c EntityDataNotify: f1 = EntityData for one newly spawned or
   // updated entity. Creatures appear here the moment the server spawns them.
-  const applyEntityCreateNotify = (body) => {
+  const applyEntityCreateNotify = (body, mergeExisting = false) => {
     const root = parseDeep(body);
     let added = 0;
     let touched = 0;
@@ -976,7 +1102,14 @@ export function createDecoder(options = {}) {
       if (!wrap.m) continue;
       const rec = creatureFromEntityData(wrap.m);
       if (!rec) continue;
-      const isNew = !creatures.has(rec.guid);
+      const prev = creatures.get(rec.guid);
+      const isNew = !prev;
+      if (prev && mergeExisting) {
+        for (const key of Object.keys(rec)) {
+          if (rec[key] === null || rec[key] === undefined) rec[key] = prev[key];
+        }
+        rec.lastSeen = Date.now();
+      }
       creatures.set(rec.guid, rec);
       touched += 1;
       if (isNew) added += 1;
@@ -2047,14 +2180,16 @@ export function createDecoder(options = {}) {
           if (!bestQuick || (slot.at || 0) > bestQuick.at) {
             bestQuick = { guid: g, at: slot.at || 0, source: 'quick' };
           }
-        } else if (idx === 0) {
+        } else if (!activeUnknown || idx < activeUnknown.idx) {
           // Mid-session attach often misses the food stack's 1631 snapshot.
-          // The active food quickbar slot is a safe fallback: the server
-          // still validates it, and 1620/601 blacklists bad GUIDs.
-          activeUnknown = { guid: g, at: slot.at || 0, source: 'quick-active' };
+          // Any food quickbar slot is worth trying: the server validates the
+          // GUID and a 1620/601 rejection blacklists it. Prefer slot 0.
+          activeUnknown = { guid: g, at: slot.at || 0, source: 'quick-active-' + idx, idx };
         }
       }
-      return bestQuick || activeUnknown;
+      if (bestQuick) return bestQuick;
+      if (activeUnknown) return { guid: activeUnknown.guid, at: activeUnknown.at, source: activeUnknown.source };
+      return null;
     }
     let bestQuick = null;
     for (const [idx, slot] of quickFoodSlots.entries()) {
@@ -2117,10 +2252,10 @@ export function createDecoder(options = {}) {
       if (removed) dlog('capture', `5017 removed ${removed} creature(s)`, { removed, left: creatures.size });
       return;
     }
-    if (cmd === 5018 && direction === 's2c') {
-      const { added, touched } = applyEntityCreateNotify(frame.body);
+    if ((cmd === 5018 || cmd === 5012) && direction === 's2c') {
+      const { added, touched } = applyEntityCreateNotify(frame.body, cmd === 5012);
       if (touched > 0) {
-        if (added > 0) dlog('capture', `5018 added ${added} creature(s)`, { added, total: creatures.size });
+        if (added > 0) dlog('capture', `${cmd} added ${added} creature(s)`, { added, total: creatures.size });
         // Capture spawned creatures immediately, in the same packet tick.
         // Position/config updates also wake the loop: a spawn can arrive
         // before its location, and the next 5018 may be the first tick where
@@ -2554,8 +2689,22 @@ export function createDecoder(options = {}) {
             autoCapture.governorMs = Math.max(20, Math.ceil(autoCapture.governorMs * 1.8));
             autoCapture.governorFloorMs = autoCapture.governorMs;
             autoCapture.paceMs = autoCapture.governorMs;
+          } else if (ret124 === 145) {
+            // 145 = stamina is 0 (verified live by yoko008/petit-pro). This is
+            // NOT a template problem: remember the empty bar, pause capture
+            // briefly and let auto-eat refill it.
+            if (semantic.staminaPoints === null || semantic.staminaPoints > 0) {
+              semantic.staminaPoints = 0;
+              semantic.staminaSource = 'packet';
+            }
+            autoCapture.templateRejects = 0;
+            autoCapture.lastError = 'stamina is 0 - waiting to eat';
+            autoCapture.nextAt = Math.max(autoCapture.nextAt, Date.now() + 1000);
+            try { autoEat.nextAt = 0; autoEatTick(); } catch { /* ignore */ }
+            dlog('capture', `stamina is 0 (ret 145) for ${pend124.name || pend124.guid}; waiting to eat`);
+            pushEvent('capture', `stamina is 0 (ret 145) - waiting for auto eat`);
           } else {
-            // Non-rate-limit rejection (e.g. 145). Rejections are frequently
+            // Non-rate-limit rejection (e.g. other refusal). Rejections are frequently
             // transient (creature already taken, brief server desync), so a
             // small number is normal: retry with backoff and only park the
             // feature after a long run of failures.
@@ -2730,34 +2879,38 @@ export function createDecoder(options = {}) {
   const buildAttackBody = (creature) => {
     const tpl = attackTemplate;
     const parts = [];
-    const extra = { f2: 136, f11: 1 };
-    const origin = attackOrigin(creature);
+    const tool = CATCH_TOOL_BY_KIND[creature.kind] || null;
+    const aux = CATCH_AUX_DEFAULT;
     const have = new Set();
     if (tpl) {
       for (const e of tpl) {
         if (e.f === 3) { parts.push(pbVarint(3, creature.guid)); have.add(3); }
         else if (e.f === 1) {
-          // playerGuid is per-account: use the live one, not the template bytes
           parts.push(playerGuid !== null ? pbVarint(1, playerGuid) : e.raw);
           have.add(1);
         }
-        else if (e.f === 14) {
-          // Always rebuild the swing origin; never inherit stale coordinates.
-          parts.push(pbMessage(14, [pbVarint(1, origin.x), pbVarint(2, origin.y), pbVarint(3, origin.dir)]));
-          have.add(14);
-        }
+        else if (e.f === 2) { /* rebuilt below with the tool config for this creature kind */ }
+        else if (e.f === 14) { /* rebuilt below with the fixed posInList aux the server accepts */ }
         else if (e.f === 15) { /* AoE extra, not part of a capture */ }
         else { parts.push(e.raw); have.add(e.f); }
       }
     }
     if (!have.has(1) && playerGuid !== null) parts.push(pbVarint(1, playerGuid));
-    if (!have.has(2)) parts.push(pbVarint(2, extra.f2));
+    // 0x007d f2 selects the tool server-side: fish=160, insect=236, shore=520.
+    // Verified live by yoko008/petit-pro; no 0x007a equip packet is needed.
+    parts.push(pbVarint(2, tool !== null ? tool : 136));
     if (!have.has(3)) parts.push(pbVarint(3, creature.guid));
-    if (!have.has(11)) parts.push(pbVarint(11, extra.f11));
-    if (!have.has(14)) {
-      parts.push(pbMessage(14, [pbVarint(1, origin.x), pbVarint(2, origin.y), pbVarint(3, origin.dir)]));
-    }
+    if (!have.has(11)) parts.push(pbVarint(11, 1));
+    // f14 posInList aux: client values vary per target but the server accepts (889,441,1) for all kinds.
+    parts.push(pbMessage(14, [pbVarint(1, aux.x), pbVarint(2, aux.y), pbVarint(3, aux.dir)]));
     return Buffer.concat(parts);
+  };
+
+  const captureBlockReason = (creature) => {
+    if (autoCapture.skipPrismatic !== false && creature.prismatic === true) return 'prismatic';
+    if (autoCapture.unknownPrismaticPolicy === 'skip' && creature.prismatic === null) return 'prismatic-unknown';
+    if (autoCapture.skipSpecialShadow === true && creature.kind === 'specialshadow') return 'special-shadow';
+    return null;
   };
 
   const sendCaptureRequest = (creature) => {
@@ -2797,6 +2950,26 @@ export function createDecoder(options = {}) {
     return true;
   };
 
+  let lastManualCaptureAt = 0;
+  const captureOnce = (guid, opts = {}) => {
+    const key = String(guid);
+    const creature = creatures.get(key);
+    if (!creature) return { ok: false, error: 'unknown creature guid ' + key };
+    const now = Date.now();
+    if (sceneLoadBusy(now)) return { ok: false, error: 'scene is loading, try again in a moment' };
+    const blocked = captureBlockReason(creature);
+    if (blocked) return { ok: false, error: 'capture skipped by policy: ' + blocked };
+    if (!opts.force && now - lastManualCaptureAt < CAPTURE_MIN_GAP_MS) {
+      return { ok: false, error: 'capture cooldown (' + CAPTURE_MIN_GAP_MS + 'ms)', retryInMs: CAPTURE_MIN_GAP_MS - (now - lastManualCaptureAt) };
+    }
+    if (autoCapture.pendings.has(key)) return { ok: false, error: 'capture already in flight for this creature' };
+    if (!isValidCaptureTemplate(attackTemplate)) return { ok: false, error: 'no valid capture template (catch one creature manually first)' };
+    const sent = sendCaptureRequest(creature);
+    if (!sent) return { ok: false, error: autoCapture.lastError || 'could not send capture request' };
+    lastManualCaptureAt = now;
+    const pend = autoCapture.pending;
+    return { ok: true, guid: creature.guid, name: creature.name, configId: creature.configId, rpcId: pend ? pend.rpcId : null };
+  };
   const distanceToCreature = (c) => {
     if (c.x === null || c.z === null) return Infinity;
     if (!playerPos || typeof playerPos.x !== 'number') return 0;
@@ -2880,10 +3053,22 @@ export function createDecoder(options = {}) {
         ddecision('autoCapture', 'governor cooldown', `${autoCapture.nextAt - loopNow}ms left`);
         return;
       }
+      if (semantic.staminaPoints !== null && semantic.staminaPoints < 2) {
+        ddecision('autoCapture', 'no stamina', `${semantic.staminaPoints}/${semantic.staminaLimit ?? '?'}`);
+        autoCapture.nextAt = Math.max(autoCapture.nextAt, loopNow + 1000);
+        try { autoEat.nextAt = 0; autoEatTick(); } catch { /* ignore */ }
+        scheduleAutoCaptureTick(1000);
+        return;
+      }
       const all = [...creatures.values()];
-      const candidates = all.filter((c) => c.kind !== 'shell' && c.x !== null && c.z !== null
+      const eligible = all.filter((c) => c.kind !== 'shell' && c.x !== null && c.z !== null
         && !autoCapture.pendings.has(String(c.guid)));
-      if (!candidates.length) { ddecision('autoCapture', 'no capturable creatures', `total=${all.length}`); return; }
+      const candidates = eligible.filter((c) => !captureBlockReason(c));
+      if (!candidates.length) {
+        if (eligible.length) ddecision('autoCapture', 'all creatures filtered by prismatic policy', `eligible=${eligible.length}`);
+        else ddecision('autoCapture', 'no capturable creatures', `total=${all.length}`);
+        return;
+      }
       candidates.sort((a, b) => distanceToCreature(a) - distanceToCreature(b));
       // Failed/acked targets wait briefly before being re-attacked, but fresh
       // creatures are never held back by another creature's retry cooldown.
@@ -3573,6 +3758,7 @@ export function createDecoder(options = {}) {
       autoRefresh.targetScene = null;
     }
     if (sceneLoadBusy(now)) { ddecision('rapidSync', 'scene loading'); return; }
+    if (!keyReady) { ddecision('rapidSync', 'waiting for game login/session key'); return; }
     if (semantic.sceneId === null) { ddecision('rapidSync', 'no current scene yet'); return; }
     if (rapidSync.waitingAt) {
       if (sceneLoadSeq > rapidSync.waitingSeq) {
@@ -3600,6 +3786,19 @@ export function createDecoder(options = {}) {
         return;
       }
     }
+    // Do not reload forever when capture cannot proceed: a stalled capture
+    // template or an empty stamina bar needs a manual catch / food, not a new scene.
+    // Rapid scene reload is part of the capture loop only. With auto capture off
+    // it would reload the scene forever every 1.5s (and kick the player offline).
+    if (!autoCapture.enabled) { ddecision('rapidSync', 'auto capture off', 'rapid reload waits for capture'); return; }
+    if (autoCapture.templateStale) {
+      ddecision('rapidSync', 'capture template stale', 'waiting for manual catch');
+      return;
+    }
+    if (semantic.staminaPoints !== null && semantic.staminaPoints < 2) {
+      ddecision('rapidSync', 'no stamina', 'waiting to eat');
+      return;
+    }
     // Reloads are not free: each one is a full scene re-request. The capture
     // governor keeps attacks fast, but the scene reload gets its own floor so a
     // 0ms interval cannot turn into a continuous reload loop.
@@ -3620,7 +3819,10 @@ export function createDecoder(options = {}) {
       const retryMs = Math.max(2000, autoCapture.governorMs * 8);
       const stillWorthAttacking = capturable.filter((c) => {
         if (autoCapture.pendings.has(String(c.guid))) return true;
-        return now - (attempted.get(String(c.guid)) || 0) < retryMs;
+        if (captureBlockReason(c)) return false;
+        const lastTry = attempted.get(String(c.guid)) || 0;
+        if (!lastTry) return true; // fresh creature never attempted yet: still worth attacking
+        return now - lastTry < retryMs;
       });
       if (stillWorthAttacking.length > 0) {
         ddecision('rapidSync', 'creatures remain', `${stillWorthAttacking.length}/${capturable.length} left`);
@@ -3794,6 +3996,73 @@ export function createDecoder(options = {}) {
     }
   };
 
+  function markKeyDecoded() {
+    framesWithKey += 1;
+    keyFailures = 0;
+    if (!keyReady && key && framesWithKey >= KEY_READY_MIN_FRAMES) keyReady = true;
+  }
+  function resetKeyProgress() {
+    framesWithKey = 0;
+    keyFailures = 0;
+    keyReady = false;
+  }
+  function setActiveKey(nextKey) {
+    if (!nextKey || !nextKey.length) return;
+    key = Buffer.from(nextKey);
+    activeKeyC2S = key;
+    activeKeyS2C = key;
+    resetKeyProgress();
+  }
+  function setKeys(next = {}) {
+    const k1 = next.key1 || next.key || null;
+    if (k1 && k1.length) key = Buffer.from(k1);
+    key2 = next.key2 && next.key2.length ? Buffer.from(next.key2) : null;
+    if (next.flag !== undefined) keyFlag = next.flag;
+    activeKeyC2S = key;
+    activeKeyS2C = key;
+    resetKeyProgress();
+  }
+  function extractTrafficKey(fields) {
+    if (!fields || !fields.length) return null;
+    const tryEntry = (e) => {
+      if (!e || e.w !== 2 || !e.raw || e.raw.length < 5000 || e.raw.length > 6200) return null;
+      let text = e.raw.toString('ascii').replace(/\s+/g, '');
+      if (!text || !/^[A-Za-z0-9+/=]+$/.test(text)) return null;
+      try {
+        const buf = Buffer.from(text, 'base64');
+        if (buf.length === 4096) return buf;
+      } catch { /* ignore */ }
+      return null;
+    };
+    const f25 = pfields(fields, 25);
+    for (const e of f25) { const k = tryEntry(e); if (k) return k; }
+    for (const e of fields) { if (e.f === 25) continue; const k = tryEntry(e); if (k) return k; }
+    return null;
+  }
+  function maybeLearnTrafficKey(direction, frame) {
+    if (direction !== 's2c' || !frame || frame.cmdId !== 102) return null;
+    let fields = null;
+    try { fields = parseDeep(frame.body); } catch { return null; }
+    const nextKey = extractTrafficKey(fields);
+    if (!nextKey) return null;
+    if (derivedKey && derivedKey.equals(nextKey)) return nextKey;
+    derivedKey = nextKey;
+    key = derivedKey;
+    activeKeyC2S = derivedKey;
+    activeKeyS2C = derivedKey;
+    framesWithKey = Math.max(framesWithKey, 1); keyFailures = 0;
+    log('[decoder] derived session key K0 from cmd 102 field 25 (' + derivedKey.length + 'B)');
+    pushEvent('key', 'derived session key K0 from server key-delivery message');
+    if (typeof options.onKeyDerived === 'function') { try { options.onKeyDerived(derivedKey); } catch { /* ignore */ } }
+    return nextKey;
+  }
+
+  function tryDecodeMessage(rawMessage, candidate) {
+    const plain = candidate ? xorKeystream(rawMessage, candidate) : rawMessage;
+    const frame = findFrame(plain);
+    return frame ? { frame, message: plain } : null;
+  }
+
   function handle(direction, info) {
     lastGamePacketAt = Date.now();
     if (direction === 's2c') suppressServerPacket = false;
@@ -3801,14 +4070,37 @@ export function createDecoder(options = {}) {
     const peer = streams[direction === 'c2s' ? 's2c' : 'c2s'];
     const messages = stream.feed(info.payload, peer);
     for (const rawMessage of messages) {
-      const message = xorKeystream(rawMessage, key);
-      const frame = findFrame(message);
-      if (!frame) {
+      const activeDirKey = direction === 'c2s' ? activeKeyC2S : activeKeyS2C;
+      let decoded = tryDecodeMessage(rawMessage, activeDirKey);
+      if (!decoded) {
+        const candidates = [];
+        for (const cand of [key, key2, derivedKey, bootstrapKey]) {
+          if (cand && cand !== activeDirKey && !candidates.includes(cand)) candidates.push(cand);
+        }
+        for (const cand of candidates) {
+          const attempt = tryDecodeMessage(rawMessage, cand);
+          if (attempt) {
+            decoded = attempt;
+            if (direction === 'c2s') activeKeyC2S = cand; else activeKeyS2C = cand;
+            if (verbose) log('[decoder] switched ' + direction + ' key candidate after decode failure');
+            break;
+          }
+        }
+      }
+      if (!decoded) {
+        keyFailures += 1;
+        if (keyFailures >= KEY_FAILURE_LIMIT) keyReady = false;
         semantic.opaqueSync += 1;
         counters.opaqueSync = semantic.opaqueSync;
-        if (verbose) log(`[decoder] ${direction} opaque ${message.length}B ${message.subarray(0, 24).toString('hex')}`);
+        counters.keyFailures = keyFailures;
+        counters.keyReady = keyReady;
+        if (verbose) log(`[decoder] ${direction} opaque ${rawMessage.length}B ${rawMessage.subarray(0, 24).toString('hex')}`);
         continue;
       }
+      markKeyDecoded();
+      const message = decoded.message;
+      const frame = decoded.frame;
+      maybeLearnTrafficKey(direction, frame);
       counters.gameFrames += 1;
       const cmd = String(frame.cmdId);
       counters.commands[cmd] = (counters.commands[cmd] || 0) + 1;
@@ -3834,7 +4126,7 @@ export function createDecoder(options = {}) {
       // flight -- including empty-body ones that skip applySemantic below.
       if (direction === 's2c' && stealthHide) {
         if (Date.now() - stealthHideAt > 6000) stealthHide = false;
-        else if (frame.cmdId !== 5017 && frame.cmdId !== 5018
+        else if (frame.cmdId !== 5012 && frame.cmdId !== 5017 && frame.cmdId !== 5018
             && ((frame.cmdId >= 5000 && frame.cmdId < 5100) || frame.cmdId === 903)) {
           suppressServerPacket = true;
         }
@@ -4364,6 +4656,9 @@ export function createDecoder(options = {}) {
         quickFoodSlots: [...quickFoodSlots].map(([idx, slot]) => [idx, slot.guid, slot.at]),
         autoCaptureEnabled: autoCapture.enabled,
         autoCaptureIntervalMs: autoCapture.intervalMs,
+        autoCaptureSkipPrismatic: autoCapture.skipPrismatic !== false,
+        autoCaptureUnknownPrismaticPolicy: autoCapture.unknownPrismaticPolicy || 'catch',
+        autoCaptureSkipSpecialShadow: autoCapture.skipSpecialShadow === true,
         autoEatEnabled: autoEat.enabled,
         autoEatThresholdPct: autoEat.thresholdPct,
         autoCookEnabled: autoCook.enabled,
@@ -4456,19 +4751,31 @@ export function createDecoder(options = {}) {
         },
         headState: { ...headState },
       };
-      fs.writeFileSync(STATE_FILE, JSON.stringify(data));
+      const serialized = JSON.stringify(data);
+      const tmpFile = STATE_FILE + '.tmp';
+      fs.writeFileSync(tmpFile, serialized);
+      try {
+        if (fs.existsSync(STATE_FILE)) fs.copyFileSync(STATE_FILE, STATE_FILE + '.bak');
+      } catch { /* backup is best-effort */ }
+      fs.renameSync(tmpFile, STATE_FILE);
     } catch { /* cache is best-effort */ }
+  };
+  const flush = () => {
+    if (!STATE_FILE) return false;
+    try { saveState(); return true; } catch { return false; }
   };
 
   const loadState = () => {
     let savedData = null;
     let starterData = null;
     if (STATE_FILE) {
-      try {
-        const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-        // Ignore a stale live cache, but fall back to the clean starter profile.
-        if (saved && typeof saved === 'object' && !(saved.at && Date.now() - saved.at > 12 * 60 * 60 * 1000)) savedData = saved;
-      } catch { /* no saved state yet */ }
+      for (const file of [STATE_FILE, STATE_FILE + '.bak']) {
+        try {
+          const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+          // Ignore a stale live cache, but fall back to the clean starter profile.
+          if (saved && typeof saved === 'object' && !(saved.at && Date.now() - saved.at > 12 * 60 * 60 * 1000)) { savedData = saved; break; }
+        } catch { /* try next candidate */ }
+      }
     }
     const starterFile = options.starterFile === undefined ? path.join(HEREDIR, '..', 'starter-profile.json') : options.starterFile;
     if (starterFile) {
@@ -4479,9 +4786,9 @@ export function createDecoder(options = {}) {
     }
     let data = savedData || starterData;
     if (!data) {
-      // Nothing saved and no starter profile: run the standard loop instead of
-      // sitting idle with every automation switched off.
-      applyReloadMode(DEFAULT_LOOP.reloadMode);
+      // Nothing saved and no starter profile: automation stays OFF. Users opt in
+      // explicitly via the master switch (`auto on` / web checkbox) or `defaults`.
+      applyReloadMode('off');
       autoRefresh.delayMs = DEFAULT_LOOP.refreshDelayMs;
       return;
     }
@@ -4497,9 +4804,10 @@ export function createDecoder(options = {}) {
       if (typeof data.playerUid === 'number') { playerUid = data.playerUid; counters.playerUid = data.playerUid; }
       if (typeof data.playerName === 'string') { playerName = data.playerName; counters.playerName = data.playerName; }
       if (typeof data.playerGuid === 'string' && /^\d+$/.test(data.playerGuid)) playerGuid = BigInt(data.playerGuid);
-      if (data.playerPos && typeof data.playerPos.x === 'number' && typeof data.playerPos.z === 'number') playerPos = data.playerPos;
-      if (Number.isFinite(data.sceneId)) { semantic.sceneId = data.sceneId; counters.sceneId = data.sceneId; }
-      if (Number.isFinite(data.sceneEntities)) sceneEntities = data.sceneEntities;
+      // Live session state (scene / player position / entity count) is NOT
+      // restored: showing a cached scene made the panel look connected while no
+      // game session was live. The next 5001 of a live login fills them again.
+      // Learned data below (templates, refresh bodies, bag, recipes) still loads.
       // Saved creatures are intentionally NOT restored: entity guids from a
       // previous connection session no longer exist on the server (ghost
       // targets that time out forever). The fresh 5001/5018 on reconnect
@@ -4552,6 +4860,9 @@ export function createDecoder(options = {}) {
         }
       }
       if (data.autoCaptureEnabled === true) autoCapture.enabled = true;
+    if (typeof data.autoCaptureSkipPrismatic === 'boolean') autoCapture.skipPrismatic = data.autoCaptureSkipPrismatic;
+    if (data.autoCaptureUnknownPrismaticPolicy === 'catch' || data.autoCaptureUnknownPrismaticPolicy === 'skip') autoCapture.unknownPrismaticPolicy = data.autoCaptureUnknownPrismaticPolicy;
+    if (typeof data.autoCaptureSkipSpecialShadow === 'boolean') autoCapture.skipSpecialShadow = data.autoCaptureSkipSpecialShadow;
       if (Number.isFinite(data.autoCaptureIntervalMs)) {
         const loadedInterval = Math.round(data.autoCaptureIntervalMs);
         // Migrate old default floors to the unlimited adaptive start gap.
@@ -4869,12 +5180,27 @@ export function createDecoder(options = {}) {
     } catch { /* first run / corrupt cache */ }
   };
   loadState();
-  // Auto gather / auto water are not part of the dashboard anymore. Keep the
-  // engines dormant regardless of what an older state-cache.json saved.
+  // Safety default: ALL automation starts OFF every launch, even when an older
+  // state-cache.json saved enabled=true. Learned data, thresholds, templates and
+  // switches are restored, but the user must turn automation on explicitly via
+  // the master switch (`auto on` / web checkbox) or `defaults`.
+  autoCapture.enabled = false;
+  autoCapture.templateStale = false;
+  autoCapture.templateRejects = 0;
+  autoCapture.lastError = null;
+  clearAllCapturePending();
+  autoEat.enabled = false;
+  autoEat.preparedGuid = null;
+  autoEat.pendingGuid = null;
+  autoEat.pendingUntil = 0;
+  autoCook.enabled = false;
+  autoCook.pending = null;
   autoGather.enabled = false;
   autoGather.pending = null;
   autoWater.enabled = false;
   autoWater.pending = null;
+  applyReloadMode('off');
+  stateDirty = false;
   // Auto scene refresh is only hidden in the dashboard: its saved enabled
   // state and functionality stay intact.
   const seedFile = path.join(HEREDIR, '..', 'bag-seed.json');
@@ -4897,6 +5223,9 @@ export function createDecoder(options = {}) {
 
   const autoBootstrapSceneSync = () => {
     if (semantic.sceneId !== null || sceneLoadSeq > 0 || sceneLoading) return;
+    // Only ask for the world snapshot once real packets decode with our key;
+    // otherwise we would inject encrypted 5026 into a session we cannot read.
+    if (!keyReady) return;
     if (autoBootstrapTries >= 4) return;
     const now = Date.now();
     if (!lastGamePacketAt || now - lastGamePacketAt > 2500) return; // no live traffic yet
@@ -4915,6 +5244,7 @@ export function createDecoder(options = {}) {
         clearStealth('watchdog timeout');
       }
     } catch { /* ignore */ }
+    try { refreshLocalTables(); } catch { /* ignore */ }
     try { autoBootstrapSceneSync(); } catch { /* ignore */ }
     try { autoCaptureTick(); } catch (error) { autoCapture.lastError = error.message; }
     try { autoGatherTick(); } catch (error) { autoGather.lastError = error.message; }
@@ -4943,6 +5273,12 @@ export function createDecoder(options = {}) {
       counters.staminaPoints = semantic.staminaPoints;
       counters.staminaLimit = semantic.staminaLimit;
       counters.staminaSource = semantic.staminaSource;
+      counters.keyReady = keyReady;
+      counters.phase2Ready = keyReady;
+      counters.keyFailures = keyFailures;
+      counters.framesWithKey = framesWithKey;
+      counters.activeKey = activeKeyC2S === key ? 1 : (key2 && activeKeyC2S === key2 ? 2 : 0);
+      counters.derivedK0 = !!derivedKey;
       const { flows, ...rest } = counters; // relay owns `flows`
       return rest;
     },
@@ -4971,6 +5307,9 @@ export function createDecoder(options = {}) {
         templateStale: autoCapture.templateStale === true,
         templateRejects: autoCapture.templateRejects || 0,
         templateSeeded: attackTemplateSeeded === true,
+        skipPrismatic: autoCapture.skipPrismatic !== false,
+        unknownPrismaticPolicy: autoCapture.unknownPrismaticPolicy || 'catch',
+        skipSpecialShadow: autoCapture.skipSpecialShadow === true,
       };
     },
     get autoEatState() {
@@ -5190,8 +5529,11 @@ export function createDecoder(options = {}) {
       const ok = triggerRapidSync(Date.now());
       return { ...api.rapidSyncState, error: ok ? null : rapidSync.lastError };
     },
-    setAutoCapture({ enabled, intervalMs, governorMs, depth } = {}) {
+    setAutoCapture({ enabled, intervalMs, governorMs, depth, skipPrismatic, unknownPrismaticPolicy, skipSpecialShadow } = {}) {
       let changed = false;
+      if (typeof skipPrismatic === 'boolean') { autoCapture.skipPrismatic = skipPrismatic; changed = true; }
+      if (unknownPrismaticPolicy === 'catch' || unknownPrismaticPolicy === 'skip') { autoCapture.unknownPrismaticPolicy = unknownPrismaticPolicy; changed = true; }
+      if (typeof skipSpecialShadow === 'boolean') { autoCapture.skipSpecialShadow = skipSpecialShadow; changed = true; }
       if (typeof enabled === 'boolean') {
         autoCapture.enabled = enabled;
         changed = true;
@@ -5432,6 +5774,59 @@ export function createDecoder(options = {}) {
       pushEvent('sync', `scene reload mode -> ${want}`);
       return { mode: want, rapidSync: rapidSync.enabled, autoRefresh: autoRefresh.enabled };
     },
+    setAutoMaster(enabled) {
+      const on = enabled === true;
+      if (on) {
+        autoCapture.enabled = true;
+        autoCapture.nextAt = 0;
+        autoCapture.templateStale = false;
+        autoCapture.templateRejects = 0;
+        autoCapture.lastError = null;
+        autoEat.enabled = true;
+        autoEat.nextAt = 0;
+        autoCook.enabled = true;
+        autoCook.nextAt = 0;
+        autoGather.enabled = true;
+        autoGather.pending = null;
+        autoWater.enabled = true;
+        autoWater.pending = null;
+      } else {
+        autoCapture.enabled = false;
+        autoCapture.pending = null;
+        clearAllCapturePending();
+        autoEat.enabled = false;
+        autoEat.preparedGuid = null;
+        autoEat.pendingGuid = null;
+        autoEat.pendingUntil = 0;
+        autoCook.enabled = false;
+        autoCook.pending = null;
+        autoGather.enabled = false;
+        autoGather.pending = null;
+        autoWater.enabled = false;
+        autoWater.pending = null;
+        applyReloadMode('off');
+      }
+      stateDirty = true;
+      pushEvent('auto', `automation master ${on ? 'ON' : 'OFF'}`);
+      if (on && !keyReady) {
+        pushEvent('auto', 'waiting for game login/session key - keep mheiris running, then launch the game and enter the planet');
+      } else if (on && semantic.sceneId === null) {
+        pushEvent('auto', 'session connected, waiting for scene data - enter the planet or use reload refresh');
+      }
+      return api.autoMasterState;
+    },
+    get autoMasterState() {
+      const parts = {
+        capture: autoCapture.enabled === true,
+        eat: autoEat.enabled === true,
+        cook: autoCook.enabled === true,
+        gather: autoGather.enabled === true,
+        water: autoWater.enabled === true,
+        reload: rapidSync.enabled === true || autoRefresh.enabled === true,
+      };
+      const enabled = Object.values(parts).some(Boolean);
+      return { enabled, ...parts };
+    },
     applyDefaultLoop() {
       autoCapture.enabled = DEFAULT_LOOP.captureEnabled;
       autoCapture.intervalMs = DEFAULT_LOOP.captureGapMs;
@@ -5582,8 +5977,17 @@ export function createDecoder(options = {}) {
       return captureLog.slice();
     },
     getCreatures() {
+      refreshLocalTables();
       return [...creatures.values()].map((c) => ({
         guid: c.guid, configId: c.configId, type: c.type, kind: c.kind, name: c.name,
+        nameZh: c.nameZh || null, py: c.py || null, displayName: c.displayName || c.nameZh || c.name,
+        speciesRarity: c.speciesRarity || null, rarity: c.rarity || null,
+        qualityRank: c.qualityRank === undefined ? null : c.qualityRank,
+        sizeScale: c.sizeScale === undefined ? null : c.sizeScale,
+        sizeStar: c.sizeStar === undefined ? null : c.sizeStar,
+        icon: c.icon || null,
+        prismatic: c.prismatic === undefined ? null : c.prismatic,
+        prismaticSource: c.prismaticSource || null, codex: c.codex || null,
         x: c.x, y: c.y, z: c.z, yaw: c.yaw, plane: c.plane,
         distance: Number.isFinite(distanceToCreature(c)) ? distanceToCreature(c) : null,
       }));
@@ -5591,9 +5995,11 @@ export function createDecoder(options = {}) {
     getRadar({ radius = 60 } = {}) {
       let px = playerPos ? playerPos.x : null;
       let pz = playerPos ? playerPos.z : null;
+      let pyaw = null;
       if (playerEntityId !== null) {
         const pe = entities.get(String(playerEntityId));
         if (pe && typeof pe.x === 'number' && typeof pe.z === 'number') { px = pe.x; pz = pe.z; }
+        if (pe && typeof pe.yaw === 'number') pyaw = pe.yaw;
       }
       const now = Date.now();
       const points = [];
@@ -5603,6 +6009,14 @@ export function createDecoder(options = {}) {
         seenIds.add(c.guid);
         points.push({
           id: c.guid, x: c.x, y: c.y, z: c.z, kind: c.kind, name: c.name,
+          nameZh: c.nameZh || null, py: c.py || null, displayName: c.displayName || c.nameZh || c.name,
+          speciesRarity: c.speciesRarity || null, rarity: c.rarity || null,
+          qualityRank: c.qualityRank === undefined ? null : c.qualityRank,
+          sizeScale: c.sizeScale === undefined ? null : c.sizeScale,
+          sizeStar: c.sizeStar === undefined ? null : c.sizeStar,
+          icon: c.icon || null,
+          prismatic: c.prismatic === undefined ? null : c.prismatic,
+          prismaticSource: c.prismaticSource || null, codex: c.codex || null,
           configId: c.configId, creature: true,
         });
       }
@@ -5612,11 +6026,31 @@ export function createDecoder(options = {}) {
         if (now - e.lastSeen > 120000) continue;
         points.push({ id: e.id, x: e.x, y: e.y, z: e.z, yaw: e.yaw, kind: e.kind, name: e.name });
       }
-      return { radius, player: px === null ? null : { x: px, z: pz }, points };
+      return { radius, player: px === null ? null : { x: px, z: pz, yaw: pyaw }, points };
     },
     get playerState() { return { uid: playerUid, name: playerName, pos: playerPos, entityId: playerEntityId, guid: playerGuid ? playerGuid.toString() : null }; },
-    setKey(nextKey) { key = nextKey && nextKey.length ? Buffer.from(nextKey) : null; },
-    xorOut(buf) { return key ? xorKeystream(buf, key) : buf; },
+    setKey(nextKey) { setActiveKey(nextKey); },
+    setKeys(next) { setKeys(next || {}); },
+    getKeyInfo() {
+      return {
+        hasKey: !!(key && key.length),
+        hasKey2: !!(key2 && key2.length),
+        flag: keyFlag,
+        activeKeyC2S: activeKeyC2S === key ? 1 : (key2 && activeKeyC2S === key2 ? 2 : 0),
+        activeKeyS2C: activeKeyS2C === key ? 1 : (key2 && activeKeyS2C === key2 ? 2 : 0),
+        framesWithKey,
+        keyFailures,
+        keyReady,
+        derivedK0: !!derivedKey,
+        hasBootstrapKey: !!bootstrapKey,
+      };
+    },
+    get keyReady() { return keyReady; },
+    xorOut(buf) { const k = activeKeyC2S || key || derivedKey || bootstrapKey; return k ? xorKeystream(buf, k) : buf; },
+    captureOnce(guid, opts) { return captureOnce(guid, opts || {}); },
+    getPrismaticRulesState() { refreshLocalTables(true); const r = prismaticRulesState(); return { enabled: r.enabled, validated: r.validated, ruleCount: r.rules.length, source: r.source || null }; },
+    refreshLocalTables() { refreshLocalTables(true); return true; },
+    getEntitySamples() { return entitySampleBuf ? entitySampleBuf.slice() : []; },
     applySceneBody(body) { try { applySceneData(body); return creatures.size; } catch (error) { log(`[decoder] applySceneBody failed: ${error.message}`); return -1; } },
     nextClientSn() { return streams.c2s.nextSn; },
     isSceneLoadingNow() { return sceneLoadBusy(); },
@@ -5624,7 +6058,8 @@ export function createDecoder(options = {}) {
     peekServerCmd(data) {
       try {
         if (!data || data.length < 4) return null;
-        const head = key ? xorKeystream(data.subarray(0, Math.min(data.length, 12)), key) : data.subarray(0, Math.min(data.length, 12));
+        const s2cKey = activeKeyS2C || key || derivedKey || bootstrapKey;
+        const head = s2cKey ? xorKeystream(data.subarray(0, Math.min(data.length, 12)), s2cKey) : data.subarray(0, Math.min(data.length, 12));
         if (head.length < 4 || head.readUInt16LE(0) !== FRAME_HEAD_MAGIC) return null;
         return head.readUInt16BE(2);
       } catch { return null; }
@@ -5634,7 +6069,8 @@ export function createDecoder(options = {}) {
       // Empty SceneEntityRemoveNotify (5017): a valid s2c notify that removes
       // nothing, used to replace hidden scene packets without leaving KCP sn gaps.
       const frame = buildFrame(5017, head, Buffer.alloc(0));
-      return key ? xorKeystream(frame, key) : frame;
+      const s2cKey = activeKeyS2C || key || derivedKey || bootstrapKey;
+      return s2cKey ? xorKeystream(frame, s2cKey) : frame;
     },
     consumeSuppressServerFrame() { const v = suppressServerPacket; suppressServerPacket = false; return v; },
     allowInjectWhileSceneLoading() { return allowInjectDuringSceneLoad; },
@@ -5653,7 +6089,8 @@ export function createDecoder(options = {}) {
       onInject(frame);
       return { cmdId: Number(cmdId), rpcId, bytes: frame.length };
     },
-    getKey() { return key; },
+    getKey() { return activeKeyC2S || key; },
+    flush() { return flush(); },
     registerCommand(cmdId, schema) { commandSchemas.set(Number(cmdId), schema); },
     get counters() { return counters; },
     // exposed for tests / tools

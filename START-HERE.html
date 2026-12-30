@@ -316,6 +316,7 @@
     <a href="#privacy"><span>09</span> Privacy and safety</a>
     <a href="#files"><span>10</span> The folder</a>
     <a href="#faq"><span>11</span> Questions</a>
+    <a href="#webradar"><span>12</span> Local web radar</a>
   </div>
 </section>
 
@@ -333,6 +334,8 @@
       <thead><tr><th>Feature</th><th>What happens</th></tr></thead>
       <tbody>
         <tr><td><strong>Auto capture</strong></td><td>Catches creatures as they appear in the scene you are in, waiting at least half a second between attempts so the server stays happy.</td></tr>
+        <tr><td><strong>Local web radar</strong></td><td>A page served on <code>127.0.0.1</code> only: 2D creature map, Chinese/English names, static rarity, icons, details, manual capture, automation controls, history + CSV and gold/prismatic alerts.</td></tr>
+        <tr><td><strong>Gather &amp; water</strong></td><td>After learning one manual action per category, picks up drops, chops trees, harvests plants and waters dry flowers in range.</td></tr>
         <tr><td><strong>Auto eat</strong></td><td>Eats one of your meals when stamina drops below a level you choose. Default is 15%.</td></tr>
         <tr><td><strong>Auto cook</strong></td><td>Keeps your usual dish stocked, preferring the daily Catch of the Day. It only works with a recipe you have cooked by hand once.</td></tr>
         <tr><td><strong>Scene reload</strong></td><td>When a scene has no creatures left, it refreshes that scene so new ones appear. This is what keeps capture going.</td></tr>
@@ -507,6 +510,7 @@
 <!-- ============================================================ -->
 <section id="commands">
   <h2><span class="num">06</span> Commands</h2>
+  <p class="muted">New in this build: <code>gather on|off|learn &lt;cat&gt;|cancel|status</code>, <code>water on|off|learn|status</code>, <code>radar [radius]</code>, <code>get &lt;guid&gt;</code> (manual capture, 500 ms cooldown), <code>travel name &lt;id&gt; &lt;label&gt;</code> and <code>travel del &lt;id&gt;</code>. Type <code>help</code> for the full list.</p>
   <p>Type these into the console window and press <kbd>Enter</kbd>. Case does not matter.</p>
 
   <h3>Everyday</h3>
@@ -860,6 +864,45 @@
         and what happened instead.</p>
     </div>
   </details>
+</section>
+
+<section id="webradar">
+  <h2><span class="num">12</span> Local web radar</h2>
+  <p>
+    mheiris now starts a small web page bound to <code>127.0.0.1</code> only. The console prints a URL such as
+    <code>http://127.0.0.1:51234/#t=&lt;token&gt;</code> and opens it in your browser. The token after
+    <code>#t=</code> is required by the local API, so keep that URL to yourself. Nothing is sent to the internet and
+    the page loads no external scripts or styles.
+  </p>
+  <ul>
+    <li><strong>Radar map:</strong> 2D Canvas map of nearby creatures around your player; wheel zooms, drag pans,
+      <em>Recenter</em> returns to the player. Colors follow static rarity (white / green / purple / gold / unknown);
+      confirmed prismatic creatures get a pink ring and unknown prismatic gets a dashed ring.</li>
+    <li><strong>Find and inspect:</strong> search by Chinese name, English name, config ID, pinyin or GUID; filter by
+      rarity and kind; click a point or list row for the creature icon, names, ID, static rarity, prismatic status,
+      codex habitat, coordinates and distance.</li>
+    <li><strong>Automation is opt-in:</strong> every automatic feature (capture, eat, cook, gather, water, scene reload) starts OFF each launch. Flip the <em>Automation master switch</em> at the top of the controls panel (or type <code>auto on</code> in the console) to enable them; scene reload stays a separate switch.</li>
+    <li><strong>Act:</strong> <em>Capture</em> sends one manual capture request (500 ms cooldown). Toggle auto
+      capture / eat / gather / water, choose the unknown-prismatic policy, arm a learn action, fast travel or reload
+      the scene.</li>
+    <li><strong>History and alerts:</strong> recent capture outcomes can be exported as CSV. Newly seen gold creatures
+      and marked prismatic creatures show a banner and can play a local beep or browser notification after you enable
+      them with a click.</li>
+    <li><strong>中文 / EN:</strong> switch the page language at any time.</li>
+    <li><strong>Size stars:</strong> each creature also shows its per-entity size stars (1-3 from EntityData field 20) and rarity label (Common/Rare/Stellar) in the detail panel.</li>
+  </ul>
+  <p>
+    Options: <code>--web-port &lt;n&gt;</code> (0 = random free port), <code>--no-web</code> and <code>--no-open</code>.
+    The page files live in <code>server\web\</code> and the backend is <code>server\src\web-radar.js</code>.
+  </p>
+  <p>
+    <strong>Chinese names and rarity:</strong> <code>server\data\creature-info.json</code> is generated offline
+    from migu-assistant data/icons and Gameta wiki pages (see <code>THIRD-PARTY-NOTICES.md</code>).
+    <strong>Prismatic (炫彩) is shown as Unknown unless proven</strong>: mark a config ID in
+    <code>server\entity-overrides.local.json</code> (see the example file) or enable a validated
+    <code>server\prismatic-rules.local.json</code> after checking it with
+    <code>tools\analyze-prismatic.mjs</code>. Auto capture skips confirmed prismatic creatures by default;
+    unknown ones are caught unless you change the policy.</p>
 </section>
 
 <footer>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mheiris radar</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand"><span class="logo">m</span><b>mheiris</b><span class="sub" data-i18n="subtitle"></span></div>
+  <div class="statusline">
+    <span id="connBadge" class="badge">...</span>
+    <span id="keyBadge" class="badge">...</span>
+    <span id="sceneBadge" class="badge">...</span>
+    <span id="countBadge" class="badge">...</span>
+  </div>
+  <div class="top-actions">
+    <button id="soundBtn" class="btn small"></button>
+    <button id="notifyBtn" class="btn small"></button>
+    <button id="langBtn" class="btn small">EN</button>
+  </div>
+</header>
+<div id="alertBanner" class="hidden"></div>
+<div id="connHint" class="hidden"></div>
+<main>
+  <section class="radar-wrap">
+    <div class="radar-toolbar">
+      <input id="searchInput" type="search">
+      <div id="rarityFilters" class="chips"></div>
+      <div id="kindFilters" class="chips"></div>
+      <label class="chk"><input type="checkbox" id="inRangeOnly" checked> <span data-i18n="inRangeOnly"></span></label>
+      <label class="chk"><input type="number" id="radiusInput" value="60" min="5" max="300" step="5"> m</label>
+      <button id="resetViewBtn" class="btn small" data-i18n="recenter"></button>
+    </div>
+    <div class="canvas-wrap"><canvas id="radarCanvas"></canvas><div class="radar-hint" data-i18n="radarHint"></div></div>
+  </section>
+  <aside class="side">
+    <section class="panel"><h2 data-i18n="detail"></h2><div id="detailBody"></div></section>
+    <section class="panel"><h2 data-i18n="controls"></h2><div id="controlsBody"></div></section>
+    <section class="panel"><h2 data-i18n="list"></h2><div id="listBody" class="scroll"></div></section>
+    <section class="panel"><h2 data-i18n="history"></h2><div class="row"><button id="exportCsvBtn" class="btn small" data-i18n="exportCsv"></button></div><div id="historyBody" class="scroll"></div></section>
+  </aside>
+</main>
+<footer id="disclaimer"></footer>
+<div id="toast" class="hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDecoder } from './decoder.js';
 import { parseSegments, CMD_PUSH, SEG_HEADER_SIZE } from './kcp.js';
+import { KcpSnRewriter } from './kcp-rewrite.js';
 
 const HEREDIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HEREDIR, '..', '..');
@@ -87,6 +88,8 @@ function makeStatus(counters) {
     kcpAckSkips: counters.kcpAckSkips,
     flows: counters.flows,
     phase2Ready: counters.phase2Ready,
+    keyReady: counters.keyReady === true,
+    derivedK0: counters.derivedK0 === true,
     sceneId: counters.sceneId,
     commands: counters.commands,
     decodeErrors: counters.decodeErrors,
@@ -97,6 +100,12 @@ function makeStatus(counters) {
     staminaLimit: counters.staminaLimit,
     staminaSource: counters.staminaSource,
     unhandledCommands: counters.unhandledCommands,
+    udpEgressPort: counters.udpEgressPort ?? null,
+    injectQueue: counters.injectQueue ?? 0,
+    injectDropped: counters.injectDropped ?? 0,
+    unmatchedReplies: counters.unmatchedReplies ?? 0,
+    s2cDropped: counters.s2cDropped ?? 0,
+    rewriter: counters.rewriter ?? null,
   };
 }
 
@@ -107,10 +116,14 @@ function freshCounters() {
     sceneId: null, commands: {}, decodeErrors: 0, creatures: 0,
     sceneResets: 0, opaqueSync: 0, staminaPoints: 0, staminaLimit: 0,
     staminaSource: 'none', unhandledCommands: {},
+    keyReady: false, derivedK0: false,
+    udpEgressPort: null, injectQueue: 0, injectDropped: 0,
+    unmatchedReplies: 0, s2cDropped: 0, rewriter: null,
   };
 }
 
 export function createRelay(args) {
+  const flowIdleMs = Number.isFinite(args.flowIdleMs) && args.flowIdleMs > 0 ? args.flowIdleMs : FLOW_IDLE_MS;
   const counters = freshCounters();
   const total = { packetsIn: 0, packetsOut: 0, bytesIn: 0, bytesOut: 0 };
   // Frames queued for the next client->server UDP datagram. The decoder's
@@ -124,7 +137,11 @@ export function createRelay(args) {
     pendingInjections.push(frame);
     // Do not drop crafted frames. The old cap of 5 silently discarded attacks
     // and gather requests whenever the UDP socket callback lagged.
-    if (pendingInjections.length > 200) pendingInjections.shift();
+    if (pendingInjections.length >= INJECT_QUEUE_CAP) {
+      pendingInjections.shift();
+      injectDropped += 1;
+      counters.injectDropped = injectDropped;
+    }
     if (decoder?.debugState?.enabled) {
       try {
         const cmd = frame.length >= 4 ? frame.readUInt16BE(2) : -1;
@@ -137,17 +154,22 @@ export function createRelay(args) {
   };
   let lastClientSeg = null;
   let lastInjectTarget = null;
-
-  // KCP sequence rewriting for injected client->server frames. Injected
-  // messages get their own sn inserted into the client's send sequence, and
-  // every later client sn is shifted up by the number of insertions; server
-  // s2c `una` values are shifted back down before reaching the client. This
-  // keeps both endpoints' KCP streams contiguous, so injections never make the
-  // server discard a real client frame (e.g. the 5002/5014 scene-load acks).
-  let c2sSnConv = null;
-  let serverSnHigh = null;
-  const c2sSnMap = new Map();
-  const injectedSns = [];
+  // Exact KCP sequence rewriter (server/src/kcp-rewrite.js): new client sns map
+  // strictly in order to server sns, injected messages take fresh sns from the
+  // same space, s2c ACKs/una are translated back and ACKs for injected sns are
+  // dropped. One rewriter lives for the active game session and is reset on
+  // conv change, new auth, or disconnect.
+  const rewriter = new KcpSnRewriter({ windowKeep: 4096 });
+  let udpEgressPort = null;
+  let injectDropped = 0;
+  let unmatchedReplies = 0;
+  let activeClient = null;
+  let injectRetryTimer = null;
+  let deferredFlushTimer = null;
+  const FRAG_HOLD_MS = 500;
+  const DEFER_FLUSH_MS = 200;
+  const INJECT_MSS = 1200;
+  const INJECT_QUEUE_CAP = 500;
   // Server->client KCP segments that belong to a hidden stealth-resync scene
   // packet (5041/5001/5040/5022/5015/5027/...). We cannot simply drop the
   // datagram: the client's KCP would keep the sn gap or the server would
@@ -219,69 +241,17 @@ export function createRelay(args) {
     }
     return changed ? Buffer.concat(parts) : payload;
   };
-  const resetSnState = (conv) => {
-    c2sSnConv = conv;
-    serverSnHigh = null;
-    c2sSnMap.clear();
-    injectedSns.length = 0;
+  const resetSnState = () => {
+    rewriter.reset();
+    hiddenServerSns.clear();
     lastClientSeg = null;
     lastInjectTarget = null;
+    pendingInjections.length = 0;
+    if (injectRetryTimer) { clearTimeout(injectRetryTimer); injectRetryTimer = null; }
+    if (deferredFlushTimer) { clearTimeout(deferredFlushTimer); deferredFlushTimer = null; }
   };
-  const countInjectedBelow = (una) => {
-    let lo = 0, hi = injectedSns.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (injectedSns[mid] < una) lo = mid + 1; else hi = mid;
-    }
-    return lo;
-  };
-  const rewriteClientPayload = (payload) => {
-    let parsed = null;
-    try { parsed = parseSegments(payload); } catch { /* ignore */ }
-    if (!parsed || !parsed.segments.length) return { payload, maxServerSn: null, seg: null };
-    const pushSegs = parsed.segments.filter((s) => s.cmd === CMD_PUSH);
-    const firstConv = parsed.segments[0].conv;
-    if (c2sSnConv === null) c2sSnConv = firstConv;
-    else if (firstConv !== c2sSnConv) resetSnState(firstConv);
-    let out = payload;
-    let changed = false;
-    if (pushSegs.length) {
-      out = Buffer.from(payload);
-      const offset = injectedSns.length;
-      for (const seg of pushSegs) {
-        let serverSn = c2sSnMap.get(seg.sn);
-        if (serverSn === undefined) {
-          serverSn = (seg.sn + offset) >>> 0;
-          c2sSnMap.set(seg.sn, serverSn);
-          if (c2sSnMap.size > 8192) {
-            const oldest = c2sSnMap.keys().next().value;
-            if (oldest !== undefined) c2sSnMap.delete(oldest);
-          }
-        }
-        if (serverSnHigh === null || serverSn > serverSnHigh) serverSnHigh = serverSn;
-        if (serverSn !== seg.sn) {
-          out.writeUInt32LE(serverSn, seg.pos + 16);
-          changed = true;
-        }
-      }
-    }
-    return { payload: changed ? out : payload, seg: parsed.segments[parsed.segments.length - 1] };
-  };
-  const rewriteServerPayload = (payload) => {
-    if (!injectedSns.length) return payload;
-    let parsed = null;
-    try { parsed = parseSegments(payload); } catch { /* ignore */ }
-    if (!parsed || !parsed.segments.length) return payload;
-    if (c2sSnConv !== null && parsed.segments[0].conv !== c2sSnConv) return payload;
-    let out = null;
-    for (const seg of parsed.segments) {
-      const shifted = Math.max(0, seg.una - countInjectedBelow(seg.una));
-      if (shifted === seg.una) continue;
-      if (!out) out = Buffer.from(payload);
-      out.writeUInt32LE(shifted >>> 0, seg.pos + 20);
-    }
-    return out || payload;
-  };
+  const rewriteServerPayload = (payload) => rewriter.rewriteServer(payload);
+
   let decoder = args.decoder === false ? null
     : (args.decoder && typeof args.decoder === 'object' ? args.decoder
       : createDecoder({
@@ -290,9 +260,15 @@ export function createRelay(args) {
         onInject: enqueueInjection,
         stateFile: args.stateFile,
         keyFile: args.keyFile,
+        onKeyDerived: (sessionKey) => {
+          try {
+            fs.writeFileSync(path.join(HEREDIR, '..', 'keys-key1.bin'), sessionKey);
+            console.log('[relay] stored traffic-derived session key K0 (' + sessionKey.length + 'B)');
+          } catch { /* ignore */ }
+        },
       }));
 
-  let session = null;
+  let sweeperTimer = null;
   let closed = false;
   let dumpStream = null;
   if (args.dump) {
@@ -325,46 +301,82 @@ export function createRelay(args) {
     }
   };
 
-  // Build a standalone client->server KCP datagram carrying `frame` as a new
-  // message: reuses the conv/token/wnd/una of the last real client segment and
-  // takes the client's next send sequence number (the client's own next
-  // message with that sn is then treated as a duplicate by the server, which
-  // only loses one ordinary sync frame).
-  const buildInjectDatagram = (meta, sn, frame) => {
-    const out = Buffer.alloc(SEG_HEADER_SIZE + frame.length);
+  // Build one client->server KCP PUSH segment with the given metadata.
+  const buildInjectSegment = (meta, sn, frg, chunk) => {
+    const out = Buffer.alloc(SEG_HEADER_SIZE + chunk.length);
     out.writeUInt32LE(meta.conv >>> 0, 0);
     out.writeUInt32LE(meta.token >>> 0, 4);
     out[8] = CMD_PUSH;
-    out[9] = 0;
+    out[9] = frg & 0xff;
     out.writeUInt16LE(meta.wnd & 0xffff, 10);
     out.writeUInt32LE(meta.ts >>> 0, 12);
     out.writeUInt32LE(sn >>> 0, 16);
     out.writeUInt32LE(meta.una >>> 0, 20);
-    out.writeUInt32LE(frame.length, 24);
+    out.writeUInt32LE(chunk.length, 24);
     out.writeUInt32LE(0, 28);
-    frame.copy(out, SEG_HEADER_SIZE);
+    chunk.copy(out, SEG_HEADER_SIZE);
     return out;
+  };
+
+  const parseLastPushMeta = (payload) => {
+    try {
+      const parsed = parseSegments(payload);
+      if (!parsed || !parsed.segments.length) return null;
+      const pushes = parsed.segments.filter((sg) => sg.cmd === CMD_PUSH);
+      if (!pushes.length) return null;
+      return pushes[pushes.length - 1];
+    } catch { return null; }
+  };
+
+  const sendClientUdp = (payload, dst, dport, onDone) => {
+    if (!udpSocket || !payload || !payload.length) return;
+    udpSocket.send(payload, dport, dst, (error) => {
+      if (error) {
+        process.stderr.write('[relay] udp send ' + dst + ':' + dport + ': ' + error.message + '\n');
+        return;
+      }
+      if (onDone) onDone();
+    });
+  };
+
+  const scheduleInjectRetry = (ms) => {
+    if (injectRetryTimer) return;
+    injectRetryTimer = setTimeout(() => {
+      injectRetryTimer = null;
+      if (!closed) flushInjections();
+    }, ms);
+    injectRetryTimer.unref?.();
   };
 
   flushInjections = () => {
     if (!pendingInjections.length) return;
     if (!udpSocket || !lastClientSeg || !lastInjectTarget) return;
-    if (serverSnHigh === null || c2sSnConv === null) return;
+    if (rewriter.baseClientSn === null || rewriter.nextServerSn === null) return;
     if (decoder?.isSceneLoadingNow && decoder.isSceneLoadingNow()
         && !(decoder?.allowInjectWhileSceneLoading && decoder.allowInjectWhileSceneLoading())) return;
+    if (rewriter.hasOpenFragmentGroup()) {
+      if (!rewriter.expireStaleFragments(FRAG_HOLD_MS)) {
+        scheduleInjectRetry(40);
+        return;
+      }
+      console.log('[relay] fragment hold expired after ' + FRAG_HOLD_MS + 'ms; resuming injections');
+    }
     const { dst, dport } = lastInjectTarget;
     while (pendingInjections.length) {
       const frame = pendingInjections.shift();
-      const sn = (serverSnHigh + 1) >>> 0;
-      serverSnHigh = sn;
-      injectedSns.push(sn);
       const wire = decoder?.xorOut ? decoder.xorOut(frame) : frame;
-      const datagram = buildInjectDatagram(lastClientSeg, sn, wire);
-      udpSocket.send(datagram, dport, dst, (error) => {
-        if (error) process.stderr.write(`[relay] inject send ${dst}:${dport}: ${error.message}\n`);
-        // Per-frame logs would bury the CLI status line; only with --verbose.
-        else if (args.verbose) console.log(`[relay] injected ${frame.length}B frame sn=${sn}`);
-      });
+      const total = Math.max(1, Math.ceil(wire.length / INJECT_MSS));
+      const sns = [];
+      for (let i = 0; i < total; i += 1) sns.push(rewriter.allocateInjectSn());
+      for (let i = 0; i < total; i += 1) {
+        const chunk = wire.subarray(i * INJECT_MSS, Math.min(wire.length, (i + 1) * INJECT_MSS));
+        const frg = total - 1 - i;
+        const datagram = buildInjectSegment(lastClientSeg, sns[i], frg, chunk);
+        udpSocket.send(datagram, dport, dst, (error) => {
+          if (error) process.stderr.write('[relay] inject send ' + dst + ':' + dport + ': ' + error.message + '\n');
+          else if (args.verbose) console.log('[relay] injected ' + frame.length + 'B frame sn=' + sns[i] + ' frg=' + frg);
+        });
+      }
     }
   };
 
@@ -376,7 +388,9 @@ export function createRelay(args) {
   const closeAll = () => {
     if (closed) return;
     closed = true;
+    if (sweeperTimer) { clearInterval(sweeperTimer); sweeperTimer = null; }
     stopAllFlows();
+    resetSnState();
     try { server?.close(); } catch { /* ignore */ }
     try { dumpStream?.end(); } catch { /* ignore */ }
   };
@@ -396,11 +410,14 @@ export function createRelay(args) {
         return { kind: 'kcp', conv: buf.readUInt32LE(0), token: buf.readUInt32LE(4) };
       }
     }
-    // kcpnet control header (20 bytes): [0..3]type [4..7]conv [8..11]token ...
+    // kcpnet control header (20 bytes): [0..3]type [4..7]token/conv [8..11]conv/session [12..15]session word
     if (buf.length >= 12 && (buf[0] === 0 && buf[1] === 0)) {
-      return { kind: 'ctrl', conv: buf.readUInt32LE(4), token: buf.readUInt32LE(8) };
+      return {
+        kind: 'ctrl', conv: buf.readUInt32LE(4), token: buf.readUInt32LE(8),
+        sessionWord: buf.length >= 16 ? buf.readUInt32LE(12) : null,
+      };
     }
-    return { kind: 'raw', conv: null, token: null };
+    return { kind: 'raw', conv: null, token: null, sessionWord: null };
   };
 
   const onUdpReply = (payload, rinfo) => {
@@ -410,18 +427,38 @@ export function createRelay(args) {
     for (const flow of flows.values()) {
       if (flow.dst !== rinfo.address || flow.dport !== rinfo.port) continue;
       if (!latest || flow.lastSeen > latest.lastSeen) latest = flow;
-      const sameConv = meta.conv !== null && flow.conv === meta.conv && flow.token === meta.token;
-      const sameToken = meta.token !== null && flow.token === meta.token;
-      if (sameConv || (meta.kind !== 'kcp' && sameToken)) {
-        if (!best || flow.lastSeen > best.lastSeen) best = flow;
+      if (meta.kind === 'kcp') {
+        // KCP data/ACK must match the exact session (word0 + word4) of the flow.
+        if (flow.conv !== meta.conv || flow.token !== meta.token) continue;
+      } else if (meta.kind === 'ctrl') {
+        // 20-byte handshake: the server reply carries the same session word at
+        // bytes 12..15 as the client hello, while its bytes 8..11 are the new
+        // session conv (not a token echo). Match by that session word.
+        const sameSession = meta.sessionWord !== null && flow.sessionWord === meta.sessionWord;
+        const sameToken = meta.token !== null && flow.token === meta.token && flow.token !== 0;
+        if (!sameSession && !sameToken) continue;
+      } else {
+        continue;
       }
+      if (!best || flow.lastSeen > best.lastSeen) best = flow;
     }
-    const flow = best || latest;
-    if (!flow) return;
+    // Control/handshake replies have no client port to correlate beyond the
+    // server endpoint: fall back to the newest flow to that endpoint. KCP stays
+    // strictly matched so a foreign session can never leak into a flow.
+    const flow = best || (meta.kind !== 'kcp' ? latest : null);
+    if (!flow) {
+      unmatchedReplies += 1;
+      counters.unmatchedReplies = unmatchedReplies;
+      return;
+    }
     flow.lastSeen = Date.now();
     total.packetsOut += 1;
     total.bytesOut += payload.length;
     const outPayload = rewriteServerPayload(payload);
+    if (!outPayload || !outPayload.length) {
+      counters.s2cDropped = (counters.s2cDropped || 0) + 1;
+      return;
+    }
     const pkt = {
       src: flow.dst, sport: flow.dport, // game server -> game client
       dst: flow.src, dport: flow.sport,
@@ -440,27 +477,66 @@ export function createRelay(args) {
     sendLine(flow.client, { type: 's2c', ...pkt });
   };
 
+  // Bind one shared egress UDP socket inside 40000-40099, scanning upward when
+  // a port is busy. Never fall back to an ephemeral port: the WinDivert filter
+  // excludes only 40000-40099, so any other port would capture our own packets.
+  // Probe loopback availability first: on Windows a 0.0.0.0 bind can succeed
+  // even while another process owns 127.0.0.1:port, and then loopback replies
+  // are delivered to that other socket instead of ours.
+  const probeLoopbackFree = (p) => new Promise((resolve) => {
+    const probe = dgram.createSocket('udp4');
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { probe.close(); } catch { /* ignore */ }
+      resolve(ok);
+    };
+    probe.once('error', () => finish(false));
+    probe.bind(p, '127.0.0.1', () => finish(true));
+  });
+
   const getUdp = () => {
     if (udpPromise) return udpPromise;
-    udpPromise = new Promise((resolve) => {
-      const bindAt = (port, allowFallback) => {
+    udpPromise = new Promise((resolve, reject) => {
+      const base = Number.isInteger(args.udpBindPort) ? args.udpBindPort : UDP_BIND_PORT_DEFAULT;
+      if (base < 40000 || base > 40099) {
+        reject(new Error('udp egress port must be inside 40000-40099'));
+        return;
+      }
+      let port = base;
+      const tryBind = async () => {
+        if (port > 40099) {
+          reject(new Error('no free UDP egress port in 40000-40099'));
+          return;
+        }
+        const loopbackFree = await probeLoopbackFree(port);
+        if (!loopbackFree) { port += 1; tryBind(); return; }
         const socket = dgram.createSocket('udp4');
+        let settled = false;
         const onBindError = (error) => {
-          process.stderr.write(`[relay] udp bind ${port} failed: ${error.message}\n`);
+          if (settled) return;
+          settled = true;
+          process.stderr.write('[relay] udp bind ' + port + ' failed: ' + error.message + '\n');
           try { socket.close(); } catch { /* ignore */ }
-          if (allowFallback) bindAt(0, false);
+          port += 1;
+          tryBind();
         };
         socket.once('error', onBindError);
         socket.bind(port, () => {
+          if (settled) { try { socket.close(); } catch { /* ignore */ } return; }
+          settled = true;
           socket.removeListener('error', onBindError);
-          socket.on('error', (error) => process.stderr.write(`[relay] udp: ${error.message}\n`));
+          socket.on('error', (error) => process.stderr.write('[relay] udp: ' + error.message + '\n'));
           socket.on('message', onUdpReply);
           udpSocket = socket;
-          console.log(`[relay] shared UDP egress bound to port ${socket.address().port}`);
+          udpEgressPort = socket.address().port;
+          counters.udpEgressPort = udpEgressPort;
+          console.log('[relay] shared UDP egress bound to port ' + udpEgressPort);
           resolve(socket);
         });
       };
-      bindAt(args.udpBindPort ?? UDP_BIND_PORT_DEFAULT, true);
+      tryBind();
     });
     return udpPromise;
   };
@@ -468,9 +544,12 @@ export function createRelay(args) {
   const stopAllFlows = () => {
     flows.clear();
     counters.flows = 0;
+    if (injectRetryTimer) { clearTimeout(injectRetryTimer); injectRetryTimer = null; }
+    if (deferredFlushTimer) { clearTimeout(deferredFlushTimer); deferredFlushTimer = null; }
     try { udpSocket?.close(); } catch { /* ignore */ }
     udpSocket = null;
     udpPromise = null;
+    udpEgressPort = null;
   };
 
   const closeFlow = (key) => {
@@ -499,14 +578,16 @@ export function createRelay(args) {
     const meta = describePayload(payload);
     if (meta.conv !== null) flow.conv = meta.conv;
     if (meta.token !== null) flow.token = meta.token;
+    if (meta.kind === 'ctrl' && meta.sessionWord !== null && meta.sessionWord !== undefined) flow.sessionWord = meta.sessionWord;
     return flow;
   };
 
-  const handleMessage = (client, line) => {
+  const handleMessage = (conn, line) => {
+    const client = conn.socket;
     let message;
     try { message = JSON.parse(line); } catch { return; }
     if (!message || typeof message !== 'object') return;
-    if (!session.authed) {
+    if (!conn.authed) {
       if (message.type !== 'hello') {
         sendLine(client, { type: 'error', message: 'expected hello' });
         client.destroy();
@@ -517,10 +598,17 @@ export function createRelay(args) {
         client.destroy();
         return;
       }
-      session.authed = true;
-      session.token = message.token;
-      sendLine(client, { type: 'welcome', version: 1 });
-      console.log(`[relay] client authenticated ${client.remoteAddress}:${client.remotePort}`);
+      conn.authed = true;
+      conn.token = message.token;
+      if (activeClient && activeClient !== client) {
+        for (const [key, flow] of flows) {
+          if (flow.client !== client) closeFlow(key);
+        }
+        resetSnState();
+      }
+      activeClient = client;
+      sendLine(client, { type: 'welcome', version: 1, udpEgressPort });
+      console.log('[relay] client authenticated ' + client.remoteAddress + ':' + client.remotePort);
       return;
     }
     if (message.type === 'c2s') {
@@ -531,30 +619,57 @@ export function createRelay(args) {
       touchFlow(client, { src, sport, dst, dport }, payload);
       total.packetsIn += 1;
       total.bytesIn += payload.length;
-      touchDecoder('c2s', {
-        src, sport, dst, dport, payload, family: 'udp4',
-      });
-      const rewritten = rewriteClientPayload(payload);
-      if (rewritten.seg) {
-        lastClientSeg = rewritten.seg;
-        lastInjectTarget = { dst, dport };
+      touchDecoder('c2s', { src, sport, dst, dport, payload, family: 'udp4' });
+      const resetsBefore = rewriter.stats.resets;
+      const rewritten = rewriter.rewriteClient(payload);
+      if (rewriter.stats.resets !== resetsBefore) {
+        hiddenServerSns.clear();
+        lastClientSeg = null;
+        lastInjectTarget = null;
       }
-      getUdp().then((socket) => {
-        socket.send(rewritten.payload, dport, dst, (error) => {
-          if (error) { process.stderr.write(`[relay] udp send ${dst}:${dport}: ${error.message}
-`); return; }
-          if (flushInjections) flushInjections();
-        });
-      });
+      if (rewritten && rewritten.length) {
+        const meta = parseLastPushMeta(rewritten);
+        if (meta) {
+          lastClientSeg = meta;
+          lastInjectTarget = { dst, dport };
+        }
+        getUdp().then((socket) => {
+          if (!socket) return;
+          socket.send(rewritten, dport, dst, (error) => {
+            if (error) {
+              process.stderr.write('[relay] udp send ' + dst + ':' + dport + ': ' + error.message + '\n');
+              return;
+            }
+            if (flushInjections) flushInjections();
+          });
+        }).catch((error) => process.stderr.write('[relay] udp egress: ' + error.message + '\n'));
+      }
+      if (rewriter.hasDeferredClient() && !deferredFlushTimer) {
+        deferredFlushTimer = setTimeout(() => {
+          deferredFlushTimer = null;
+          if (closed) return;
+          const flushed = rewriter.flushDeferredClient();
+          if (flushed && flushed.length && lastInjectTarget) {
+            const meta = parseLastPushMeta(flushed);
+            if (meta) lastClientSeg = meta;
+            sendClientUdp(flushed, lastInjectTarget.dst, lastInjectTarget.dport, () => { if (flushInjections) flushInjections(); });
+          }
+        }, DEFER_FLUSH_MS);
+        deferredFlushTimer.unref?.();
+      }
       return;
     }
     if (message.type === 'key') {
-      // Packet XOR table measured from the live game by the (elevated) client.
       const key = Buffer.from(typeof message.key === 'string' ? message.key : '', 'base64');
       if (key.length) {
-        decoder?.setKey?.(key);
+        if (message.key2 || message.flag !== undefined) {
+          const key2 = Buffer.from(typeof message.key2 === 'string' ? message.key2 : '', 'base64');
+          decoder?.setKeys?.({ key1: key, key2, flag: message.flag });
+        } else {
+          decoder?.setKey?.(key);
+        }
         try { fs.writeFileSync(path.join(HEREDIR, '..', 'keys-key1.bin'), key); } catch { /* ignore */ }
-        console.log(`[relay] decoder key updated (${key.length}B)`);
+        console.log('[relay] decoder key updated (' + key.length + 'B)');
       }
       return;
     }
@@ -562,6 +677,11 @@ export function createRelay(args) {
       if (decoder?.snapshot) {
         try { Object.assign(counters, decoder.snapshot()); } catch { /* ignore */ }
       }
+      counters.udpEgressPort = udpEgressPort;
+      counters.injectQueue = pendingInjections.length;
+      counters.injectDropped = injectDropped;
+      counters.unmatchedReplies = unmatchedReplies;
+      counters.rewriter = rewriter.snapshotStats();
       sendLine(client, makeStatus(counters));
       return;
     }
@@ -569,26 +689,28 @@ export function createRelay(args) {
 
   let server = null;
   const onConnection = (socket) => {
-    const client = socket;
-    session = { authed: false, socket: client };
+    const conn = { authed: false, token: null, socket };
     let buffer = '';
-    client.on('data', (chunk) => {
+    socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
       let newline;
       while ((newline = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, newline).replace(/\r$/, '');
         buffer = buffer.slice(newline + 1);
-        if (line) handleMessage(client, line);
+        if (line) handleMessage(conn, line);
       }
     });
-    client.on('error', (error) => {
-      process.stderr.write(`[relay] client error: ${error.message}\n`);
+    socket.on('error', (error) => {
+      process.stderr.write('[relay] client error: ' + error.message + '\n');
     });
-    client.on('close', () => {
+    socket.on('close', () => {
       for (const [key, flow] of flows) {
-        if (flow.client === client) closeFlow(key);
+        if (flow.client === socket) closeFlow(key);
       }
-      if (session?.socket === client) session = null;
+      if (activeClient === socket) {
+        activeClient = null;
+        resetSnState();
+      }
     });
   };
 
@@ -621,6 +743,7 @@ export function createRelay(args) {
   };
 
   const start = async () => {
+    await getUdp();
     if (args.tlsCert && args.tlsKey) {
       server = tls.createServer({
         cert: fs.readFileSync(args.tlsCert),
@@ -635,14 +758,14 @@ export function createRelay(args) {
       server.once('error', reject);
       server.listen(args.port, args.host, resolve);
     });
-    const sweeper = setInterval(() => {
-      const cutoff = Date.now() - args.flowIdleMs;
+    sweeperTimer = setInterval(() => {
+      const cutoff = Date.now() - flowIdleMs;
       for (const [key, flow] of flows) {
         if (flow.lastSeen < cutoff) closeFlow(key);
       }
-    }, Math.max(1000, Math.min(30000, args.flowIdleMs)));
-    sweeper.unref?.();
-    return { server, counters, total, decoder };
+    }, Math.max(1000, Math.min(30000, flowIdleMs)));
+    sweeperTimer.unref?.();
+    return { server, counters, total, decoder, udpEgressPort };
   };
 
   return {
@@ -698,6 +821,9 @@ async function main() {
     else throw new Error(`unknown option: ${arg}`);
   }
   if (args.help) { console.log(HELP); return; }
+  if (!Number.isInteger(args.udpBindPort) || args.udpBindPort < 40000 || args.udpBindPort > 40099) {
+    throw new Error('--udp-bind-port must be inside 40000-40099');
+  }
   if (args.config !== CONFIG_PATH) Object.assign(args, { token: args.token || loadConfig(args.config).token });
   if (!args.token) throw new Error('missing token (client-config.json or --token)');
   if (args.tlsCert || args.tlsKey) {

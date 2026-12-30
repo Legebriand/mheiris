@@ -68,8 +68,15 @@ function parseArgs(argv) {
     udpPort: Number(cfg.udpBindPort) || 40000,
     token: cfg.token || process.env.PP_TUNNEL_TOKEN || null,
     dump: null,
+    replay: null,
+    keyFile: null,
+    redactSupport: null,
+    redactOut: null,
     verbose: false,
     relayOnly: false,
+    web: true,
+    webPort: Number(cfg.webPort) || 0,
+    open: true,
     prompt: true,
     help: false,
   };
@@ -85,8 +92,15 @@ function parseArgs(argv) {
     else if (a === '--udp-port') args.udpPort = Number(next());
     else if (a === '--token') args.token = next();
     else if (a === '--dump') args.dump = path.resolve(next());
+    else if (a === '--replay') args.replay = path.resolve(next());
+    else if (a === '--key-file') args.keyFile = path.resolve(next());
+    else if (a === '--redact-support') args.redactSupport = path.resolve(next());
+    else if (a === '--redact-out') args.redactOut = path.resolve(next());
     else if (a === '--verbose' || a === '-v') args.verbose = true;
     else if (a === '--relay-only') args.relayOnly = true;
+    else if (a === '--web-port') args.webPort = Number(next());
+    else if (a === '--no-web') args.web = false;
+    else if (a === '--no-open') args.open = false;
     else if (a === '--no-prompt') args.prompt = false;
     else if (a === '-h' || a === '--help') args.help = true;
     else throw new Error(`unknown option: ${a}`);
@@ -103,8 +117,15 @@ const HELP = `mheiris - Petit Planet companion
   --udp-port <n>     relay egress UDP port, 40000-40099 (default 40000)
   --token <s>        tunnel token (default from client-config.json)
   --dump <file>      record forwarded UDP payloads as JSONL
+  --replay <file>    replay a dump JSONL offline (no capture, no relay, no web)
+  --key-file <file>  XOR key table for --replay (default server/keys-key1.bin)
+  --redact-support <file>  redact tokens/keys/UIDs in a support report in place
+  --redact-out <file>      write the redacted report here instead of in place
   --verbose, -v      log every frame
   --relay-only       start the relay only (no game capture)
+  --web-port <n>     local web radar port, 0 = random free port (default 0)
+  --no-web           do not start the local web radar
+  --no-open          do not open the browser automatically
   --no-prompt        no interactive prompt (status lines only)
   -h, --help         this text
 `;
@@ -112,6 +133,7 @@ const HELP = `mheiris - Petit Planet companion
 const started = Date.now();
 let relay = null;
 let proxy = null;
+let webRadar = null;
 let promptRl = null;
 let shuttingDown = false;
 
@@ -216,6 +238,8 @@ function readStatus() {
   const cook = d.autoCookState || {};
   const ref = d.autoRefreshState || {};
   const rapid = d.rapidSyncState || {};
+  const gath = d.autoGatherState || {};
+  const wat = d.autoWaterState || {};
   const snap = {};
   try { Object.assign(snap, d.snapshot() || {}); } catch { /* ignore */ }
   let bag = 0;
@@ -223,6 +247,9 @@ function readStatus() {
   let frames = 0;
   try { frames = Array.isArray(d.recentFrames) ? d.recentFrames.length : 0; } catch { /* ignore */ }
   return {
+    keyReady: snap.keyReady === true,
+    gameFrames: snap.gameFrames ?? 0,
+    opaque: snap.opaqueSync ?? 0,
     sceneId: snap.sceneId ?? null,
     entities: snap.sceneEntities ?? 0,
     creatures: snap.creatures ?? 0,
@@ -265,6 +292,21 @@ function readStatus() {
     refError: ref.lastError || null,
     frames,
     bag,
+    gatherEnabled: !!gath.enabled,
+    gatherCounts: gath.nodeCounts || {},
+    gatherLearned: gath.learnedCategories || [],
+    gatherPicked: gath.picked || 0,
+    gatherChopped: gath.chopped || 0,
+    gatherHarvested: gath.harvested || 0,
+    gatherFailed: gath.failed || 0,
+    gatherError: gath.lastError || null,
+    gatherLearn: gath.learn || null,
+    waterEnabled: !!wat.enabled,
+    waterLearned: wat.learned === true,
+    waterCandidates: wat.candidates || 0,
+    waterWatered: wat.watered || 0,
+    waterFailed: wat.failed || 0,
+    waterError: wat.lastError || null,
   };
 }
 
@@ -393,14 +435,42 @@ function buildPanel(st) {
     else if (st.refNextIn) reloadNotes.push(`next in ${Math.ceil(st.refNextIn / 1000)}s`);
   }
 
-  return [
+  // ---- gather / water ----
+  const gNotes = [];
+  const nodeTotal = Object.values(st.gatherCounts || {}).reduce((a, b) => a + b, 0);
+  if (nodeTotal) gNotes.push(nodeTotal + ' nodes');
+  if (st.gatherPicked) gNotes.push(st.gatherPicked + ' picked');
+  if (st.gatherChopped) gNotes.push(st.gatherChopped + ' chopped');
+  if (st.gatherHarvested) gNotes.push(st.gatherHarvested + ' harvested');
+  if (st.gatherFailed) gNotes.push(st.gatherFailed + ' failed');
+  if (st.gatherLearn && st.gatherLearn.category) gNotes.push('learning ' + st.gatherLearn.category);
+  else if (st.gatherError) gNotes.push(st.gatherError);
+  const gatherMain = st.gatherEnabled ? 'working' : (st.gatherLearned.length ? st.gatherLearned.length + ' learned' : 'no actions yet');
+
+  const wNotes = [];
+  if (st.waterCandidates) wNotes.push(st.waterCandidates + ' dry flowers');
+  if (st.waterWatered) wNotes.push(st.waterWatered + ' watered');
+  if (st.waterFailed) wNotes.push(st.waterFailed + ' failed');
+  if (!st.waterLearned) wNotes.push('water one flower by hand to learn');
+  else if (st.waterError) wNotes.push(st.waterError);
+  const waterMain = st.waterLearned ? 'learned' : 'not learned';
+
+  const lines = [
     header,
     rule,
     panelRow('capture', st.capEnabled, capMain, capNotes),
     panelRow('cook', st.cookEnabled, cookMain, cookNotes),
     panelRow('eat', st.eatEnabled, eatMain, eatNotes),
     panelRow('reload', st.reloadMode !== 'off', reloadMain, reloadNotes),
+    panelRow('gather', st.gatherEnabled, gatherMain, gNotes),
+    panelRow('water', st.waterEnabled, waterMain, wNotes),
   ];
+  if (!st.keyReady) {
+    lines.splice(2, 0, `  ${color.yellow}waiting for game login / session key - keep mheiris running, then launch the game${color.reset}`);
+  } else if (st.sceneId === null || st.sceneId === undefined) {
+    lines.splice(2, 0, `  ${color.yellow}connected, waiting for scene data - enter the planet${color.reset}`);
+  }
+  return lines;
 }
 
 function renderPanel(force = false) {
@@ -473,6 +543,7 @@ function startStatusLoop() {
     else parts.push('eat off');
     if (st.rapidEnabled) parts.push(`reload ${st.rapidDone}${st.rapidFail ? ' (' + st.rapidFail + ' failed)' : ''}`);
     else parts.push(`reload ${st.refEnabled ? st.refPhase : 'off'}`);
+    if (!st.keyReady) parts.unshift('waiting for game login');
     const text = parts.join(' | ');
     if (text === lastRendered) return;
     lastRendered = text;
@@ -545,10 +616,31 @@ const COMMANDS = {
         ['resync on|off', 'reload an empty scene to trigger spawns'],
         ['resync now', 'reload the scene once'],
         ['travel', 'list fast travel points'],
+        ['travel name <id> <name>', 'rename a fast travel point'],
+        ['travel del <id>', 'delete a fast travel point'],
         ['go <id>', 'fast travel to a point'],
       ]],
+      ['gather', [
+        ['gather on|off', 'auto pick up drops / chop trees / harvest plants'],
+        ['gather learn <cat>', 'learn one action by hand (drop/shell/plant/tree/mineral/chest/water)'],
+        ['gather cancel', 'cancel armed learn'],
+        ['gather status', 'node counts, learned actions and progress'],
+      ]],
+      ['water', [
+        ['water on|off', 'water dry flowers automatically (after learning)'],
+        ['water learn', 'learn the watering action by hand'],
+        ['water status', 'dry flowers in range and watering progress'],
+      ]],
+      ['radar', [
+        ['radar [radius]', 'list nearby creatures by distance (default 60m)'],
+        ['get <guid>', 'send one manual capture request (500ms cooldown)'],
+      ]],
+      ['automation', [
+        ['auto on|off', 'master switch for auto capture/eat/cook/gather/water (all OFF by default)'],
+        ['auto status', 'show which automation switches are on'],
+      ]],
       ['standard', [
-        ['defaults', 'restore the standard loop (capture + eat + cook + reload)'],
+        ['defaults', 'explicitly enable the standard loop (capture + eat + cook + rapid reload)'],
         ['reload rapid|refresh|off', 'which mechanism reloads the scene'],
       ]],
       ['other', [
@@ -655,7 +747,26 @@ const COMMANDS = {
     log(`auto resync ${enabled ? 'on' : 'off'}`, 'ok');
   },
   refresh(arg) { COMMANDS.resync(arg); },
-  travel() {
+  travel(arg) {
+    if (!relay.decoder) return;
+    const a = (arg || '').trim();
+    const parts = a.split(/\s+/);
+    if (parts[0] === 'name') {
+      const id = Number(parts[1]);
+      const label = parts.slice(2).join(' ').trim();
+      if (!Number.isFinite(id) || !label) { log('usage: travel name <id> <label>', 'warn'); return; }
+      const r = relay.decoder.setFastTravelLabel(id, label);
+      log(r ? `travel point ${id} renamed to "${r.label}"` : `unknown fast-travel point ${id}`, r ? 'ok' : 'err');
+      return;
+    }
+    if (parts[0] === 'del' || parts[0] === 'delete') {
+      const id = Number(parts[1]);
+      if (!Number.isFinite(id)) { log('usage: travel del <id>', 'warn'); return; }
+      const r = relay.decoder.deleteFastTravelPoint(id);
+      const ok = !!(r && r.ok !== false);
+      log(ok ? `deleted travel point ${id}` : `delete failed: ${(r && r.error) || 'unknown error'}`, ok ? 'ok' : 'err');
+      return;
+    }
     const ft = relay.decoder?.fastTravelState || { points: [] };
     clearStatus();
     if (!ft.points.length) process.stdout.write('  no fast travel points yet\n');
@@ -667,12 +778,120 @@ const COMMANDS = {
     }
     redrawPrompt();
   },
+  gather(arg) {
+    if (!relay.decoder) return;
+    const a = (arg || '').trim().toLowerCase();
+    const [sub, ...rest] = a.split(/\s+/);
+    if (!sub || sub === 'status') {
+      const g = relay.decoder.autoGatherState || {};
+      clearStatus();
+      const lines = ['', `  ${color.bold}auto gather${color.reset}  ${onOff(g.enabled)}  range ${g.rangeM}m  nodes ${JSON.stringify(g.nodeCounts || {})}`];
+      lines.push(`    learned: ${(g.learnedCategories || []).join(', ') || 'none'}  picked ${g.picked || 0}  chopped ${g.chopped || 0}  harvested ${g.harvested || 0}  failed ${g.failed || 0}`);
+      if (g.learn && g.learn.category) lines.push(`    learning: ${g.learn.category}`);
+      if (g.lastError) lines.push(`    ${color.yellow}${g.lastError}${color.reset}`);
+      lines.push(`    ${color.dim}usage: gather on|off | gather learn drop|shell|plant|tree|mineral|chest|water | gather cancel | gather status${color.reset}`);
+      printAbove(lines.join('\n'));
+      redrawPrompt();
+      return;
+    }
+    if (sub === 'on' || sub === 'off') {
+      const r = relay.decoder.setAutoGather({ enabled: sub === 'on' });
+      log(`auto gather ${r.enabled ? 'on' : 'off'}`, 'ok');
+      return;
+    }
+    if (sub === 'learn') {
+      const cat = rest[0] || '';
+      const r = relay.decoder.startGatherLearn(cat);
+      if (!r || r.ok === false) { log(`gather learn: ${(r && r.error) || 'usage: gather learn <category>'}`, 'err'); return; }
+      log(`gather learn armed for "${cat}" - do one manual ${cat} action now`, 'ok');
+      return;
+    }
+    if (sub === 'cancel') {
+      relay.decoder.cancelGatherLearn();
+      log('gather learn cancelled', 'ok');
+      return;
+    }
+    log('usage: gather on|off|learn <category>|cancel|status', 'warn');
+  },
+  water(arg) {
+    if (!relay.decoder) return;
+    const a = (arg || '').trim().toLowerCase();
+    if (!a || a === 'status') {
+      const w = relay.decoder.autoWaterState || {};
+      clearStatus();
+      const lines = ['', `  ${color.bold}auto water${color.reset}  ${onOff(w.enabled)}  learned ${w.learned ? 'yes' : 'no'}  range ${w.rangeM}m  batch ${w.batch}`];
+      lines.push(`    dry flowers in range: ${w.candidates || 0}  watered ${w.watered || 0}  failed ${w.failed || 0}`);
+      if (w.lastError) lines.push(`    ${color.yellow}${w.lastError}${color.reset}`);
+      lines.push(`    ${color.dim}usage: water on|off | water learn (then water one flower by hand) | water status${color.reset}`);
+      printAbove(lines.join('\n'));
+      redrawPrompt();
+      return;
+    }
+    if (a === 'on' || a === 'off') {
+      const r = relay.decoder.setAutoWater({ enabled: a === 'on' });
+      log(`auto water ${r.enabled ? 'on' : 'off'}${r.enabled && !r.learned ? ' (learn first: water learn)' : ''}`, 'ok');
+      return;
+    }
+    if (a === 'learn') {
+      const r = relay.decoder.startGatherLearn('water');
+      if (!r || r.ok === false) { log('water learn failed', 'err'); return; }
+      log('water learn armed - water one flower by hand now', 'ok');
+      return;
+    }
+    log('usage: water on|off|learn|status', 'warn');
+  },
+  radar(arg) {
+    if (!relay.decoder) return;
+    const radius = Number(arg);
+    const limit = Number.isFinite(radius) && radius > 0 ? radius : 60;
+    const r = relay.decoder.getRadar({ radius: limit });
+    const p = r.player;
+    const pts = (r.points || []).map((pt) => ({ ...pt, dist: p ? Math.hypot(pt.x - p.x, pt.z - p.z) : null }))
+      .filter((pt) => pt.creature || pt.dist === null || pt.dist <= limit)
+      .sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9));
+    clearStatus();
+    const lines = ['', `  ${color.bold}radar${color.reset}  player ${p ? `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})` : 'unknown'}  points ${pts.length}`];
+    for (const pt of pts.slice(0, 20)) {
+      const label = pt.nameZh || pt.displayName || pt.name || ('#' + (pt.configId ?? pt.id));
+      const dist = pt.dist === null ? '?' : pt.dist.toFixed(1) + 'm';
+      const rarity = pt.speciesRarity ? ` [${pt.speciesRarity}]` : '';
+      const star = pt.sizeStar ? ' ' + '★'.repeat(pt.sizeStar) : '';
+      lines.push(`    ${String(dist).padEnd(8)} ${label}${rarity}${star} ${color.dim}cfg=${pt.configId ?? '-'} guid=${pt.id} (${pt.x.toFixed(1)}, ${pt.z.toFixed(1)})${color.reset}`);
+    }
+    if (!pts.length) lines.push(`    ${color.dim}no creatures with coordinates in range${color.reset}`);
+    printAbove(lines.join('\n'));
+    redrawPrompt();
+  },
+  get(arg) {
+    if (!relay.decoder) return;
+    const guid = (arg || '').trim();
+    if (!guid) { log('usage: get <creature guid> (see radar)', 'warn'); return; }
+    const r = relay.decoder.captureOnce(guid);
+    if (!r || r.ok === false) { log(`get failed: ${(r && r.error) || 'unknown error'}`, 'err'); return; }
+    log(`capture requested for ${r.nameZh || r.name || r.guid} (cfg ${r.configId}, rpc ${r.rpcId})`, 'ok');
+  },
   go(arg) {
     if (!relay.decoder) return;
     const id = Number(arg);
     if (!Number.isFinite(id)) { log('usage: go <point id>', 'warn'); return; }
     const r = relay.decoder.fastTravelTo(id);
     log(r && r.ok === false ? `fast travel failed: ${r.error}` : `travelling to point ${id}`, r && r.ok === false ? 'err' : 'ok');
+  },
+  auto(arg) {
+    if (!relay.decoder) return;
+    const a = (arg || '').trim().toLowerCase();
+    if (a === 'on' || a === 'off') {
+      const s = relay.decoder.setAutoMaster(a === 'on');
+      log('automation master ' + (s.enabled ? 'ON' : 'OFF') + ' (capture ' + (s.capture ? 'on' : 'off') + ', eat ' + (s.eat ? 'on' : 'off') + ', cook ' + (s.cook ? 'on' : 'off') + ', gather ' + (s.gather ? 'on' : 'off') + ', water ' + (s.water ? 'on' : 'off') + ', reload ' + (s.reload ? 'on' : 'off') + ')', 'ok');
+      if (s.enabled && relay.decoder.snapshot && !relay.decoder.snapshot().keyReady) {
+        log('waiting for game login / session key - keep mheiris running, then launch the game and enter the planet', 'warn');
+      }
+      return;
+    }
+    const s = relay.decoder.autoMasterState;
+    clearStatus();
+    printAbove('  automation master: ' + (s.enabled ? 'ON' : 'OFF') + '  capture=' + (s.capture ? 'on' : 'off') + ' eat=' + (s.eat ? 'on' : 'off') + ' cook=' + (s.cook ? 'on' : 'off') + ' gather=' + (s.gather ? 'on' : 'off') + ' water=' + (s.water ? 'on' : 'off') + ' reload=' + (s.reload ? 'on' : 'off') + '\n  ' + color.dim + 'automation starts OFF every launch; use "auto on" or the web radar master switch' + color.reset);
+    redrawPrompt();
   },
   defaults() {
     if (!relay.decoder || !relay.decoder.applyDefaultLoop) { log('not supported', 'warn'); return; }
@@ -706,7 +925,9 @@ function handleCommand(line) {
   const fn = COMMANDS[cmd.toLowerCase()];
   if (!fn) { log(`unknown command "${cmd}" (type help)`, 'warn'); return; }
   try {
-    fn(rest.join(' ').toLowerCase() === '' ? undefined : rest.join(' '));
+    const rawArg = rest.join(' ').trim();
+    const isTravel = cmd.toLowerCase() === 'travel';
+    fn(rawArg === '' ? undefined : (isTravel ? rawArg : rawArg.toLowerCase()));
   } catch (error) {
     log(`${cmd}: ${error.message}`, 'err');
   }
@@ -739,7 +960,7 @@ function shutdown(code = 0) {
   clearStatus();
   try { promptRl?.close(); } catch { /* ignore */ }
   if (process.stdout.isTTY) process.stdout.write('\n');
-  for (const fn of [() => proxy?.stop(), () => relay?.stop()]) {
+  for (const fn of [() => proxy?.stop(), () => webRadar?.stop?.(), () => relay?.decoder?.flush?.(), () => relay?.stop()]) {
     try { fn(); } catch { /* ignore */ }
   }
   log('stopped', 'ok');
@@ -750,6 +971,26 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (process.env.PP_LOG) attachLogFile(path.resolve(process.env.PP_LOG));
   if (args.help) { console.log(HELP); return; }
+
+  if (args.redactSupport) {
+    const { redactReportFile } = await import(pathToFileURL(path.join(HEREDIR, 'server', 'src', 'redact.js')).href);
+    const res = redactReportFile(args.redactSupport, args.redactOut || args.redactSupport);
+    console.log('redacted support report -> ' + res.out + ' (redactions: ' + res.totalHits + ')' + (res.totalHits ? ' ' + JSON.stringify(res.hits) : ''));
+    return;
+  }
+
+  if (args.replay) {
+    const { replayDump, formatReplaySummary } = await import(pathToFileURL(path.join(HEREDIR, 'server', 'src', 'replay.js')).href);
+    const result = await replayDump({
+      file: args.replay,
+      keyFile: args.keyFile || undefined,
+      verbose: args.verbose,
+      log: (line) => { if (args.verbose) console.log(line); },
+    });
+    console.log(formatReplaySummary(result));
+    process.exitCode = 0;
+    return;
+  }
 
   if (!args.token) {
     const cfg = loadConfig();
@@ -779,11 +1020,31 @@ async function main() {
     dump: args.dump,
     verbose: args.verbose,
     flowIdleMs: 120000,
-    stateFile: STATE_PATH,
+    stateFile: process.env.PP_STATE_FILE || STATE_PATH,
     config: CONFIG_PATH,
   });
-  await relay.start();
-  log(`relay listening on 127.0.0.1:${args.port} (egress udp ${args.udpPort})`, 'ok');
+  const relayInfo = await relay.start();
+  log(`relay listening on 127.0.0.1:${args.port} (egress udp ${relayInfo.udpEgressPort ?? args.udpPort})`, 'ok');
+
+  if (args.web) {
+    try {
+      const { createWebRadar } = await import(pathToFileURL(path.join(HEREDIR, 'server', 'src', 'web-radar.js')).href);
+      webRadar = createWebRadar({ relay, port: args.webPort, host: '127.0.0.1' });
+      const webInfo = await webRadar.start();
+      log(`web radar: ${webInfo.url}`, 'ok');
+      log('the web radar URL contains its access token - keep it local, do not share it', 'warn');
+      if (args.open && process.stdout.isTTY) {
+        try {
+          const { spawn } = await import('node:child_process');
+          if (process.platform === 'win32') spawn('cmd', ['/c', 'start', '', webInfo.url], { stdio: 'ignore', windowsHide: true, detached: true }).unref();
+          else if (process.platform === 'darwin') spawn('open', [webInfo.url], { stdio: 'ignore', detached: true }).unref();
+          else spawn('xdg-open', [webInfo.url], { stdio: 'ignore', detached: true }).unref();
+        } catch { /* opening the browser is best-effort */ }
+      }
+    } catch (error) {
+      log(`web radar failed to start: ${error.message}`, 'err');
+    }
+  }
 
   if (args.relayOnly) {
     log('relay-only mode: no game capture (drop --relay-only to capture the game)', 'warn');
@@ -797,6 +1058,9 @@ async function main() {
       bootstrapPorts: [5341],
       plain: true,
       helper: path.join(HEREDIR, 'client', 'helpers', 'windivert', 'windivert-pipe.exe'),
+      remoteStatusMs: 5000,
+      quietStatus: true,
+      keyRvas: loadConfig().keyRvas || null,
     });
     log(`capturing game process "${args.game}" (needs admin)`, 'ok');
   }

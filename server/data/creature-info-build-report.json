@@ -1,0 +1,152 @@
+{
+  "generatedAt": "2026-12-30T09:33:12.452Z",
+  "stats": {
+    "bridgeAOnly": 18,
+    "bridgeBOnly": 11,
+    "bothAgree": 288,
+    "nameConflictKeptA": 7,
+    "rarityConflictNull": 0,
+    "unmatchedCreatureCids": 28,
+    "totalWithAnyNameZh": 317,
+    "totalConfigIds": 4993,
+    "petitProRows": 317,
+    "petitNamesApplied": 7,
+    "petitRarityFixed": 4,
+    "petitRarityOverrides": 0,
+    "petitExtraIds": 0,
+    "petitCsvRows": 317
+  },
+  "conflicts": [
+    {
+      "cid": "41021",
+      "enName": "Golden Wonder Killifish",
+      "py": "huangjinjiang",
+      "nameA": "黄金鲿",
+      "nameB": "黄金鳉",
+      "rarity": null,
+      "reasons": [
+        "rarity conflict A=white B=purple",
+        "name A=黄金鲿 B=黄金鳉 kept A"
+      ]
+    },
+    {
+      "cid": "41052",
+      "enName": "Blackfin Pearlfish",
+      "py": "heizhenzhujiang",
+      "nameA": "黑珍珠鲋",
+      "nameB": "黑珍珠鱂",
+      "rarity": "purple",
+      "reasons": [
+        "name A=黑珍珠鲋 B=黑珍珠鱂 kept A"
+      ]
+    },
+    {
+      "cid": "41070",
+      "enName": "Spined Loach",
+      "py": "huaqiu",
+      "nameA": "花鳅",
+      "nameB": "花鳅",
+      "rarity": null,
+      "reasons": [
+        "rarity conflict A=white B=purple"
+      ]
+    },
+    {
+      "cid": "41119",
+      "enName": "Spaghetti Eel",
+      "py": "datouyinman",
+      "nameA": "大头银鳗",
+      "nameB": "大头蚓鳗",
+      "rarity": null,
+      "reasons": [
+        "rarity conflict A=white B=gold",
+        "name A=大头银鳗 B=大头蚓鳗 kept A"
+      ]
+    },
+    {
+      "cid": "41270",
+      "enName": "Bay Salmon",
+      "py": "guiyu",
+      "nameA": "鲑鱼",
+      "nameB": "鲑鱼",
+      "rarity": null,
+      "reasons": [
+        "rarity conflict A=gold B=white"
+      ]
+    },
+    {
+      "cid": "41279",
+      "enName": "Bluecheek Butterflyfish",
+      "py": "huangjindieyu",
+      "nameA": "黄金鲽鱼",
+      "nameB": "黄金蝶鱼",
+      "rarity": "gold",
+      "reasons": [
+        "name A=黄金鲽鱼 B=黄金蝶鱼 kept A"
+      ]
+    },
+    {
+      "cid": "41329",
+      "enName": "Sheepshead Wrasse",
+      "py": "huangjintuelongtouyu",
+      "nameA": "黄金突额隆头鱼",
+      "nameB": "金黄突额隆头鱼",
+      "rarity": "gold",
+      "reasons": [
+        "name A=黄金突额隆头鱼 B=金黄突额隆头鱼 kept A"
+      ]
+    },
+    {
+      "cid": "44116",
+      "enName": "Giant Flower Beetle",
+      "py": "landajiaohuajingui",
+      "nameA": "蓝大角金花龟",
+      "nameB": "蓝大角花金龟",
+      "rarity": "purple",
+      "reasons": [
+        "name A=蓝大角金花龟 B=蓝大角花金龟 kept A"
+      ]
+    },
+    {
+      "cid": "44157",
+      "enName": "Pale Grass Blue",
+      "py": "cujianghuidie",
+      "nameA": "酢浆灰蝶",
+      "nameB": "酢漿灰蝶",
+      "rarity": "white",
+      "reasons": [
+        "name A=酢浆灰蝶 B=酢漿灰蝶 kept A"
+      ]
+    }
+  ],
+  "unmatchedCreatureCids": [
+    "10320",
+    "41291",
+    "41294",
+    "42014",
+    "42015",
+    "42016",
+    "42017",
+    "42018",
+    "45000",
+    "45001",
+    "45002",
+    "45003",
+    "45004",
+    "48000",
+    "48001",
+    "48002",
+    "48003",
+    "48004",
+    "48005",
+    "48006",
+    "48007",
+    "48008",
+    "48009",
+    "83011",
+    "150023",
+    "150106",
+    "150107",
+    "150108"
+  ]
+}

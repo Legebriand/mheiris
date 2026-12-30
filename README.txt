@@ -34,6 +34,13 @@ Everything is learned from your own game traffic. Auto capture works
 immediately with a generic request that is replaced by your first real catch.
 Auto cook and auto eat each need one normal in-game action once.
 
+  web radar      local 127.0.0.1 page: 2D map, Chinese names, static rarity,
+                 icons, manual capture, controls, history + CSV, zh/EN switch
+  auto gather    picks drops, chops trees, harvests plants (after learning)
+  auto water     waters dry flowers in range (after learning)
+  prismatic      shown as yes/no only when manually marked or a validated
+                 rule is enabled; unknown is never guessed; skipped by default
+
 
 THE STANDARD SETUP (the default)
 --------------------------------
@@ -44,6 +51,17 @@ THE STANDARD SETUP (the default)
 
 Type  defaults  at any time to restore exactly this.
 
+
+KEY / NEW PROTOCOL NOTES
+------------------------
+  * The packet XOR key K0 is delivered by the server in cmd 0x0066 (field 25,
+    base64 4096 bytes). A fixed bootstrap key K1 in server\data\xor-bootstrap-key.bin
+    unlocks startup; mheiris derives K0 from traffic automatically, so a full
+    capture started before login decodes without reading game memory.
+  * EntityData field 20 is sizeScale; it maps to 1-3 size stars (<=3/<=52/<=100).
+  * cmd 5012 entity updates are applied to the live creature table.
+  * Catch request f2 selects the tool by kind: fish 160, insect 236, shore 520;
+    f14 aux is fixed (889,441,1) as verified by the petit-pro project.
 
 THE SCREEN
 ----------
@@ -62,6 +80,9 @@ timestamp, so nothing is lost.
 
 COMMANDS
 --------
+  auto on|off|status   master automation switch (all automation is OFF by default)
+                       auto on enables capture/eat/cook/gather/water; scene reload
+                       is a separate switch: reload rapid|refresh|off
   help                 the grouped command list
   status               detailed read-out plus the panel
 
@@ -140,3 +161,15 @@ IF SOMETHING LOOKS WRONG
 
 Still stuck: run Troubleshoot-mheiris.cmd and share logs\mheiris-report.txt.
 That report has no player name, account ID or game data in it.
+
+NOTE: every automation (capture / eat / cook / gather / water / reload) starts OFF
+on each launch. Use 'auto on' or the web radar's master checkbox to enable it.
+
+
+WAITING FOR GAME LOGIN
+------------------------
+  Live scene / player position are not restored from cache on startup; the
+  panel shows "scene -" and a "waiting for game login" hint until real packets
+  decode with the current session key. Start mheiris first, then launch the
+  game and enter the planet. auto on never enables scene reload; reload
+  refresh/resync wait until a session key is ready.

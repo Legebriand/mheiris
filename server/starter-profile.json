@@ -1,16 +1,16 @@
 {
-  "autoCaptureEnabled": true,
+  "autoCaptureEnabled": false,
   "autoCaptureIntervalMs": 500,
-  "autoEatEnabled": true,
+  "autoEatEnabled": false,
   "autoEatThresholdPct": 15,
-  "autoCookEnabled": true,
+  "autoCookEnabled": false,
   "autoCook": {
     "reserve": 3
   },
   "autoRefreshEnabled": false,
   "autoRefreshMode": "resync",
   "autoRefreshDelayMs": 2000,
-  "rapidSyncEnabled": true,
+  "rapidSyncEnabled": false,
   "rapidSyncIntervalMs": 0,
   "fastTravel": []
 }

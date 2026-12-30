@@ -55,6 +55,11 @@ if exist "logs\last-run.txt" (
   >> "%OUT%" echo No run log yet. Start the tool once with mheiris.cmd.
 )
 
+rem Redact tokens, keys, account IDs and user profile names before sharing.
+if exist "runtime\node.exe" (
+  "runtime\node.exe" cli.js --redact-support "%OUT%" >nul 2>&1
+)
+
 echo  Done. The report is here:
 echo    %OUT%
 echo.

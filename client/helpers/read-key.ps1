@@ -1,7 +1,7 @@
-param([string]$OutFile = "")
+param([string]$OutFile = "", [string]$ProcessName = "PetitPlanet")
 # Read the packet-XOR key tables out of the running PetitPlanet process.
 # Prints one JSON line: {"pid":..,"base":"0x..","flag":n,"key1":"<base64>","key2":"<base64>"}
-# (keys are 4096-byte arrays; see server/tools/dump-keys.py for the RVAs).
+# or {"pid":..,"error":"...","diag":"..."} explaining why it failed.
 
 Add-Type -TypeDefinition @"
 using System;
@@ -19,6 +19,13 @@ public static class PPKeyReader {
     const long RVA_KEY1 = 0x53155E8;
     const long RVA_KEY2 = 0x53155F0;
     const long RVA_FLAG = 0x530FE40;
+
+    public static int TestOpen(int pid) {
+        IntPtr h = OpenProcess(0x0400 | 0x0010, false, pid);
+        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error();
+        CloseHandle(h);
+        return 0;
+    }
 
     static byte[] Read(IntPtr h, long addr, int size) {
         byte[] buf = new byte[size];
@@ -52,13 +59,50 @@ public static class PPKeyReader {
 }
 "@
 
-$p = Get-Process -Name PetitPlanet -ErrorAction SilentlyContinue | Select-Object -First 1
-$out = '{"pid":0}'
-if ($p) {
-  $mod = $p.Modules | Where-Object { $_.ModuleName -eq 'GameAssembly.dll' } | Select-Object -First 1
-  if ($mod) {
-    try { $out = [PPKeyReader]::ReadJson($p.Id, [int64]$mod.BaseAddress) }
-    catch { $out = '{"pid":' + $p.Id + ',"error":"' + ($_.Exception.Message -replace '"', "'") + '"}' }
+function Test-IsAdmin {
+  try {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $pr = New-Object Security.Principal.WindowsPrincipal($id)
+    return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  } catch { return $false }
+}
+$elevated = Test-IsAdmin
+$procs = @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)
+$out = '{"pid":0,"error":"process not found (run the game first)"}'
+if ($procs.Count -eq 0) {
+  $out = '{"pid":0,"error":"process not found (run the game first)"}'
+} else {
+  $chosen = $null
+  $chosenMod = $null
+  $firstPid = $procs[0].Id
+  $diagParts = @()
+  foreach ($proc in $procs) {
+    $mod = $null
+    $modErr = $null
+    $modCount = 0
+    $sample = ""
+    try {
+      $mods = $proc.Modules
+      if ($mods) {
+        $modCount = @($mods).Count
+        $sample = ((@($mods) | Select-Object -First 8 | ForEach-Object { $_.ModuleName }) -join ",")
+        $mod = @($mods) | Where-Object { $_.ModuleName -match 'GameAssembly' } | Select-Object -First 1
+      }
+    } catch { $modErr = $_.Exception.Message }
+    if ($mod) { $chosen = $proc; $chosenMod = $mod; break }
+    $openErr = "?"
+    try { $openErr = [PPKeyReader]::TestOpen($proc.Id) } catch { $openErr = "err" }
+    $diagParts += ("pid=" + $proc.Id + " modules=" + $modCount + " openErr=" + $openErr + " sample=[" + $sample + "]" + $(if ($modErr) { " err=" + $modErr } else { "" }))
+  }
+  if ($chosen) {
+    try { $out = [PPKeyReader]::ReadJson($chosen.Id, [int64]$chosenMod.BaseAddress) }
+    catch { $out = '{"pid":' + $chosen.Id + ',"error":"' + ($_.Exception.Message -replace '"', "'" -replace '\\', '/') + '"}' }
+  } else {
+    $openErr0 = "?"
+    try { $openErr0 = [PPKeyReader]::TestOpen($firstPid) } catch { $openErr0 = "err" }
+    $diag = ("elevated=" + $elevated + ";is64=" + [Environment]::Is64BitProcess + ";" + ($diagParts -join " | "))
+    $reason = if (-not $elevated) { "not elevated (run PowerShell as Administrator)" } elseif ($openErr0 -ne 0) { "OpenProcess denied (error " + $openErr0 + ", likely HoYoProtect); " + $diag } else { "GameAssembly.dll module not visible; " + $diag }
+    $out = '{"pid":' + $firstPid + ',"error":"' + ($reason -replace '"', "'") + '"}'
   }
 }
 if ($OutFile) { Set-Content -Path $OutFile -Value $out -Encoding ascii }

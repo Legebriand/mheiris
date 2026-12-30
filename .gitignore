@@ -14,3 +14,18 @@ desktop.ini
 
 # Note: runtime/node.exe IS tracked so a fresh clone works by double-click
 # with nothing installed. It is ~96 MB, inside GitHub's 100 MB file limit.
+
+# Local user config and generated token (avoid committing secrets)
+client-config.json
+server/*.bak
+server/*.tmp
+server/keys-key*.bin
+server/entity-overrides.local.json
+server/data/creature-overrides.local.json
+server/prismatic-rules.local.json
+tools/source-cache/
+
+# Test temp dirs
+logs/
+tests/.tmp-*/
+runtime/.welcomed

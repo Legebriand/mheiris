@@ -1,0 +1,9 @@
+{
+  "41008": {
+    "nameZh": "红月雷龙",
+    "speciesRarity": "gold",
+    "prismatic": true,
+    "note": "manually marked prismatic"
+  },
+  "_comment": "Copy to server/entity-overrides.local.json. Highest priority over static table and rules."
+}

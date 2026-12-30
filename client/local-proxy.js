@@ -17,6 +17,7 @@ import { promisify } from 'node:util';
 import { X509Certificate } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseIpPacket, buildIpPacket } from '../shared/ip-udp.js';
+import { KeyReaderService } from './key-reader.js';
 
 const execFileAsync = promisify(execFile);
 const HEREDIR = path.dirname(fileURLToPath(import.meta.url));
@@ -355,32 +356,38 @@ async function runProxy(args) {
   if (!Number.isFinite(Number(args.refreshMs))) args.refreshMs = 750;
   if (!Number.isFinite(Number(args.remoteStatusMs))) args.remoteStatusMs = 5000;
   if (!args.helper) args.helper = DEFAULT_HELPER;
+  if (typeof args.quietStatus !== 'boolean') args.quietStatus = false;
+  if (!args.keyRvas || typeof args.keyRvas !== 'object') args.keyRvas = null;
   let tunnel = null;
   let keyPollAt = 0;
   let lastKeySig = '';
+  let lastKeyFailures = 0;
+  const KEY_STABLE_POLL_MS = 20000;
+  const KEY_RETRY_POLL_MS = 2000;
+  const keyReader = new KeyReaderService({
+    processName: args.processNames[0],
+    keyRvas: args.keyRvas || null,
+  });
 
   // The game XORs every logical message with a 4096-byte table it generates
-  // randomly at each launch (GameAssembly+0x53155e8 -> byte[]).  The client
-  // runs elevated, so it can read that table straight from the game process
-  // and hand it to the relay for packet decoding.
-  const pumpGameKey = async () => {
-    if (closed || Date.now() - keyPollAt < 2000) return;
+  // randomly at each launch. The client runs elevated, so it reads that table
+  // straight from the game process through a resident PowerShell helper (the
+  // C# reader is compiled once) and hands it to the relay for packet decoding.
+  const pumpGameKey = async (force = false) => {
+    if (closed) return;
+    const minGap = lastKeySig ? KEY_STABLE_POLL_MS : KEY_RETRY_POLL_MS;
+    if (!force && Date.now() - keyPollAt < minGap) return;
     keyPollAt = Date.now();
     try {
-      const script = path.join(HEREDIR, 'helpers', 'read-key.ps1');
-      const { stdout } = await execFileAsync('powershell', [
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
-      ], { windowsHide: true, timeout: 15000 });
-      const line = String(stdout).trim().split(/\r?\n/).filter(Boolean).pop();
-      if (!line) return;
-      const info = JSON.parse(line);
-      if (!info.key1) return;
-      const sig = `${info.pid}:${info.flag}:${info.key1.length}:${info.key1.slice(0, 24)}`;
+      const pid = portQuery.pids && portQuery.pids.length ? portQuery.pids[0] : null;
+      const info = await keyReader.readKey(pid);
+      if (!info || !info.key1) { lastKeySig = ''; return; }
+      const sig = info.pid + ':' + info.flag + ':' + info.key1.length + ':' + info.key1.slice(0, 24);
       if (sig === lastKeySig) return;
       if (!tunnel) return;
       lastKeySig = sig;
       tunnel.send({ type: 'key', key: info.key1, key2: info.key2 || '', flag: info.flag });
-      console.log(`[proxy] sent the packet key table (pid=${info.pid} flag=${info.flag} ${Buffer.from(info.key1, 'base64').length}B)`);
+      console.log('[proxy] sent the packet key table (pid=' + info.pid + ' flag=' + info.flag + ' ' + Buffer.from(info.key1, 'base64').length + 'B)');
     } catch {
       /* game not running yet, or helper failed: retry on next poll */
     }
@@ -425,6 +432,7 @@ const BOOTSTRAP_GRACE_MS = 6000;
     if (statusTimer) clearTimeout(statusTimer);
     statusTimer = null;
     stopHelper();
+    try { keyReader.close(); } catch { /* ignore */ }
     try { tunnel?.socket?.destroy(); } catch { /* ignore */ }
     if (exitCode) process.exitCode = exitCode;
   };
@@ -634,12 +642,19 @@ const BOOTSTRAP_GRACE_MS = 6000;
       }
     };
     const handleStatus = (message) => {
+      const failures = Number(message.keyFailures) || 0;
+      if (message.keyReady === false && failures >= 3 && failures > lastKeyFailures) {
+        lastKeyFailures = failures;
+        lastKeySig = '';
+        keyPollAt = 0;
+      }
+      if (args.quietStatus) return;
       const unhandled = message.unhandledCommands || {};
       const unhandledText = Object.entries(unhandled)
         .sort((a, b) => b[1] - a[1]).slice(0, 8)
-        .map(([cmd, count]) => `${cmd}:${count}`).join(',');
+        .map(([cmd, count]) => cmd + ':' + count).join(',');
       const commands = message.commands || {};
-      console.log(`[remote] gameFrames=${message.gameFrames ?? '?'} kcpPackets=${message.kcpPackets ?? '?'} kcpMessages=${message.kcpMessages ?? '?'} pending=${message.kcpPending ?? '?'} resyncs=${message.kcpResyncs ?? '?'} ackSkips=${message.kcpAckSkips ?? '?'} flows=${message.flows ?? '?'} phase2=${message.phase2Ready === true ? 'yes' : 'no'} scene=${message.sceneId ?? 'null'} cmd5001=${commands['5001'] ?? 0} cmd5010=${commands['5010'] ?? 0} decodeErr=${message.decodeErrors ?? '?'} creatures=${message.creatures ?? '?'} resets=${message.sceneResets ?? '?'} opaque=${message.opaqueSync ?? '?'} stamina=${message.staminaPoints ?? '?'}/${message.staminaLimit ?? '?'}(${message.staminaSource ?? '?'})${unhandledText ? ` unhandled=${unhandledText}` : ''}`);
+      console.log('[remote] gameFrames=' + (message.gameFrames ?? '?') + ' kcpPackets=' + (message.kcpPackets ?? '?') + ' kcpMessages=' + (message.kcpMessages ?? '?') + ' pending=' + (message.kcpPending ?? '?') + ' resyncs=' + (message.kcpResyncs ?? '?') + ' ackSkips=' + (message.kcpAckSkips ?? '?') + ' flows=' + (message.flows ?? '?') + ' keyReady=' + (message.keyReady === true ? 'yes' : 'no') + ' phase2=' + (message.phase2Ready === true ? 'yes' : 'no') + ' scene=' + (message.sceneId ?? 'null') + ' cmd5001=' + (commands['5001'] ?? 0) + ' cmd5010=' + (commands['5010'] ?? 0) + ' decodeErr=' + (message.decodeErrors ?? '?') + ' creatures=' + (message.creatures ?? '?') + ' resets=' + (message.sceneResets ?? '?') + ' opaque=' + (message.opaqueSync ?? '?') + ' stamina=' + (message.staminaPoints ?? '?') + '/' + (message.staminaLimit ?? '?') + '(' + (message.staminaSource ?? '?') + ')' + (unhandledText ? ' unhandled=' + unhandledText : ''));
     };
     onS2CHandler = handleIncoming;
     onStatusHandler = handleStatus;
@@ -668,7 +683,7 @@ const BOOTSTRAP_GRACE_MS = 6000;
     cleanup(1);
   }
 
-  return { stop: () => cleanup(0), get tunnel() { return tunnel; } };
+  return { stop: () => cleanup(0), get tunnel() { return tunnel; }, refreshKey: () => pumpGameKey(true) };
 }
 
 
